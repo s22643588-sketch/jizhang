@@ -25,6 +25,11 @@ public final class AutoStore {
             "com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms",
             "com.discord", "com.instagram.android", "com.tencent.mm", "com.google.android.gm"));
 
+    /** 簡訊 App：只有內容出現銀行名稱的刷卡簡訊才自動記。 */
+    static final Set<String> SMS_APPS = new HashSet<>(Arrays.asList(
+            "com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms",
+            "com.asus.message", "com.sonyericsson.conversations", "com.oneplus.mms", "com.android.messaging"));
+
     private AutoStore() {}
 
     private static SharedPreferences sp(Context c) {
@@ -50,6 +55,8 @@ public final class AutoStore {
         JSONObject recent = obj(p, K_RECENT);
         try {
             boolean msg = MESSAGING.contains(pkg);
+            // 簡訊 App 裡的銀行刷卡簡訊例外：有銀行名稱就算
+            boolean bankSms = SMS_APPS.contains(pkg) && !r.bank.isEmpty();
             // LINE 裡的 LINE Pay 通知例外：標題或內容有 LINE Pay 才算
             boolean linePay = "jp.naver.line.android".equals(pkg) && text.contains("LINE Pay");
             JSONObject s = sources.optJSONObject(pkg);
@@ -61,6 +68,7 @@ public final class AutoStore {
                 s.put("count", 0);
             }
             if (linePay && !s.optBoolean("lineChecked")) { s.put("enabled", true); s.put("lineChecked", true); }
+            if (bankSms && !s.optBoolean("smsChecked")) { s.put("enabled", true); s.put("smsChecked", true); }
             s.put("label", label);
             s.put("count", s.optInt("count") + 1);
             s.put("sample", text.length() > 140 ? text.substring(0, 140) + "…" : text);
@@ -69,14 +77,28 @@ public final class AutoStore {
 
             boolean enabled = s.optBoolean("enabled");
             if (msg && "jp.naver.line.android".equals(pkg) && !linePay) enabled = false;
+            if (SMS_APPS.contains(pkg) && !bankSms) enabled = false;
 
             // 去除重複：同一則通知更新、或同 App 同金額 3 分鐘內
             long now = System.currentTimeMillis();
             String k1 = "k:" + key + ":" + r.amount;
             String k2 = "a:" + pkg + ":" + r.amount + ":" + r.type;
-            boolean dup = recent.has(k1) || (recent.has(k2) && now - recent.optLong(k2) < 180_000);
+            // 同一筆刷卡常同時收到「銀行簡訊」和「銀行 App 推播」：不同 App、同金額、同銀行（或沒寫銀行）5 分鐘內只記一次
+            String pre = "x:" + r.amount + ":" + r.type + ":";
+            boolean cross = false;
+            Iterator<String> ks = recent.keys();
+            while (ks.hasNext()) {
+                String k = ks.next();
+                if (!k.startsWith(pre)) continue;
+                String[] parts = k.substring(pre.length()).split("\\|", -1);
+                String opkg = parts[0], obank = parts.length > 1 ? parts[1] : "";
+                if (!opkg.equals(pkg) && now - recent.optLong(k) < 300_000
+                        && (obank.isEmpty() || r.bank.isEmpty() || obank.equals(r.bank))) cross = true;
+            }
+            boolean dup = recent.has(k1) || (recent.has(k2) && now - recent.optLong(k2) < 180_000) || cross;
             recent.put(k1, now);
             recent.put(k2, now);
+            if (!dup) recent.put(pre + pkg + "|" + r.bank, now);
             pruneRecent(recent, now);
 
             boolean added = false;
@@ -88,6 +110,9 @@ public final class AutoStore {
                 o.put("amt", r.amount);
                 o.put("type", r.type);
                 o.put("merchant", r.merchant);
+                o.put("bank", r.bank);
+                o.put("last4", r.last4);
+                o.put("pay", r.pay);
                 o.put("text", text.length() > 300 ? text.substring(0, 300) : text);
                 o.put("time", time);
                 pending.put(o);
