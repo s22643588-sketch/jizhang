@@ -191,6 +191,19 @@ function guessCat(type,text){
   for(const[k,re]of CAT_RULES)if(re.test(text))return k;
   return '其他';
 }
+/* 依通知裡的銀行＋卡號末四碼／行動支付，找到或建立對應的卡片帳戶 */
+function cardAcc(a){
+  const bank=a.bank||'',l4=a.last4||'',pay=a.pay||'';
+  if(!bank&&!l4&&!pay)return null;
+  let acc=null;
+  if(l4)acc=D.accs.find(x=>x.last4===l4&&(!x.bank||!bank||x.bank===bank));
+  else if(pay)acc=D.accs.find(x=>x.pay===pay)||D.accs.find(x=>x.name.replace(/\s/g,'').toLowerCase()===pay.replace(/\s/g,'').toLowerCase());
+  else acc=D.accs.find(x=>x.bank===bank&&!x.last4);
+  if(acc){ if(bank&&!acc.bank)acc.bank=bank; if(pay&&!l4&&!acc.pay)acc.pay=pay; return acc; }
+  const name=l4?(bank||'信用卡')+' ****'+l4:(pay||bank+' 卡');
+  acc={id:'card:'+(bank||pay)+':'+l4,name,g:(l4?(bank||'卡'):(pay||bank))[0],sub:l4?(bank||'信用卡')+' 末四碼 '+l4:(pay?'行動支付':bank),on:true,bank,last4:l4,pay:l4?'':pay};
+  D.accs.push(acc);return acc;
+}
 function pullAuto(){
   if(!NATIVE||!D.onboarded)return 0;
   let arr=[];try{arr=JSON.parse(nat('pullPending')||'[]');}catch(e){}
@@ -198,9 +211,12 @@ function pullAuto(){
   let last=null;
   for(const a of arr){
     const id='pkg:'+a.pkg,label=a.label||a.pkg;
-    let acc=D.accs.find(x=>x.id===id||(x.pkgs||[]).includes(a.pkg))||D.accs.find(x=>x.name===label);
+    let acc=cardAcc(a);
+    if(!acc){
+    acc=D.accs.find(x=>x.id===id||(x.pkgs||[]).includes(a.pkg))||D.accs.find(x=>x.name===label);
     if(!acc){acc={id,name:label,g:label[0],sub:'自動記帳',on:true};D.accs.push(acc);}
     if(acc.id!==id&&!(acc.pkgs||[]).includes(a.pkg))acc.pkgs=[...(acc.pkgs||[]),a.pkg];
+    }
     const d=new Date(a.time||Date.now()),type=a.type==='in'?'in':'out',name=(a.merchant||'').trim()||acc.name;
     const tx={id:uid(),type,amt:+a.amt,cat:guessCat(type,(a.merchant||'')+' '+(a.text||'')),src:acc.id,name,date:ymd(d),t:hm(d),auto:true,raw:a.text||''};
     D.txs.push(tx);D.xp++;last=tx;
