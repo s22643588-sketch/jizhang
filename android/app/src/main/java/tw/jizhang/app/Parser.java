@@ -10,13 +10,16 @@ public final class Parser {
         public final double amount;
         public final String type;      // "out" 或 "in"
         public final String merchant;  // 可能是空字串
+        public String bank = "";       // 例：國泰世華
+        public String last4 = "";      // 卡號末四碼
+        public String pay = "";        // 行動支付名稱，例：LINE Pay
         Result(double amount, String type, String merchant) {
             this.amount = amount; this.type = type; this.merchant = merchant;
         }
     }
 
     private static final Pattern SKIP = Pattern.compile("驗證碼|OTP|動態密碼|一次性密碼|認證碼|密碼函|未成功|失敗|取消交易|交易取消|預授權取消");
-    private static final Pattern OUT = Pattern.compile("消費|刷卡|付款|支付|扣款|交易成功|已付|繳費|購買|扣繳|交易通知|簽帳");
+    private static final Pattern OUT = Pattern.compile("消費|刷卡|付款|支付|扣款|交易|已付|繳費|購買|扣繳|簽帳");
     private static final Pattern IN = Pattern.compile("入帳|轉入|收款|已收到|退款|退貨|存入|匯入");
     private static final Pattern STRONG_OUT = Pattern.compile("消費|刷卡|扣款|付款成功|支付成功");
 
@@ -37,7 +40,48 @@ public final class Parser {
             Pattern.compile("於\\s*([^\\s，,。；;\\n0-9/:]{2,24}?)\\s*(?:消費|刷卡|付款|支付|交易|扣款)"),
             Pattern.compile("在\\s*([^\\s，,。；;\\n0-9/:]{2,24}?)\\s*(?:消費|刷卡|付款|支付|交易|完成)"),
             Pattern.compile("(?:向|至)\\s*([^\\s，,。；;\\n0-9/:]{2,24}?)\\s*(?:付款|支付|消費)"),
+            Pattern.compile("[(（]([^0-9)）\\s]{2,24})[)）]"),
     };
+
+    private static final String[][] BANKS = {
+            {"國泰世華|國泰|CUBE", "國泰世華"}, {"玉山", "玉山"}, {"中國信託|中信", "中國信託"}, {"台新|Richart", "台新"},
+            {"富邦", "台北富邦"}, {"永豐|大戶|DAWHO", "永豐"}, {"聯邦", "聯邦"}, {"第一銀行|第一銀|一銀", "第一銀行"},
+            {"華南", "華南"}, {"兆豐", "兆豐"}, {"合作金庫|合庫", "合作金庫"}, {"彰化銀行|彰銀", "彰化銀行"},
+            {"土地銀行|土銀", "土地銀行"}, {"臺灣銀行|台灣銀行|臺銀|台銀", "臺灣銀行"}, {"星展|花旗", "星展"},
+            {"滙豐|匯豐", "滙豐"}, {"渣打", "渣打"}, {"新光", "新光"}, {"元大", "元大"}, {"凱基", "凱基"},
+            {"遠東商銀|遠銀", "遠東商銀"}, {"王道", "王道"}, {"樂天", "樂天"}, {"將來銀行", "將來"},
+            {"LINE ?Bank|連線銀行", "LINE Bank"}, {"上海商銀|上海銀行", "上海商銀"}, {"安泰", "安泰"}, {"陽信", "陽信"},
+            {"台中銀|臺中銀", "台中銀行"}, {"京城", "京城"}, {"高雄銀", "高雄銀行"}, {"板信", "板信"}};
+    private static final String[][] PAYS = {
+            {"LINE ?Pay", "LINE Pay"}, {"街口", "街口支付"}, {"全支付|PX ?Pay", "全支付"}, {"全盈", "全盈+PAY"},
+            {"悠遊付", "悠遊付"}, {"icash ?Pay", "icash Pay"}, {"橘子支付|GAMA ?PAY", "橘子支付"}, {"Pi ?拍錢包", "Pi 拍錢包"},
+            {"台灣Pay|臺灣Pay", "台灣Pay"}, {"Apple ?Pay", "Apple Pay"}, {"Google ?(Pay|錢包|Wallet)", "Google Pay"},
+            {"Samsung ?(Pay|錢包)", "Samsung Pay"}, {"一卡通 ?Money|iPASS ?MONEY", "一卡通 MONEY"}};
+    private static final Pattern[] LAST4 = {
+            Pattern.compile("(?:末四碼|末4碼|後四碼|後4碼|末碼|尾數|尾號|卡末四碼)[^0-9]{0,4}([0-9]{4})"),
+            Pattern.compile("[*＊xX]{2,}[- ]?([0-9]{4})(?![0-9])"),
+            Pattern.compile("[0-9]{4}[- ][0-9*＊xX]{4}[- ][0-9*＊xX]{4}[- ]([0-9]{4})"),
+            Pattern.compile("[(（]([0-9]{4})[)）]")};
+
+    /** 找出文字裡的銀行名稱（找不到回傳空字串）。 */
+    public static String bankOf(String t) {
+        if (t == null) return "";
+        for (String[] b : BANKS) if (Pattern.compile(b[0], Pattern.CASE_INSENSITIVE).matcher(t).find()) return b[1];
+        return "";
+    }
+
+    private static String payOf(String t) {
+        for (String[] b : PAYS) if (Pattern.compile(b[0], Pattern.CASE_INSENSITIVE).matcher(t).find()) return b[1];
+        return "";
+    }
+
+    private static String last4Of(String t) {
+        for (Pattern p : LAST4) {
+            Matcher m = p.matcher(t);
+            if (m.find()) return m.group(1);
+        }
+        return "";
+    }
 
     private Parser() {}
 
@@ -66,7 +110,12 @@ public final class Parser {
                 if (s.length() >= 1 && !s.matches(".*(您|你的|帳戶|信用卡|金融卡|本行).*")) { merchant = s; break; }
             }
         }
-        return new Result(amt, type, merchant);
+        if (!bankOf(merchant).isEmpty()) merchant = "";
+        Result res = new Result(amt, type, merchant);
+        res.bank = bankOf(t);
+        res.last4 = last4Of(t);
+        res.pay = payOf(t);
+        return res;
     }
 
     private static double firstAmount(Pattern p, String s) {
