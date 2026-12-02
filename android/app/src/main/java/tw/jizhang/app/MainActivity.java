@@ -33,6 +33,8 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 11;
 
     private static volatile MainActivity active;
+    /** 從通知「其他分類…」打開時，要直接開啟的那筆自動記帳編號。 */
+    static volatile long openNid = 0;
     private WebView web;
     private ValueCallback<Uri[]> fileCb;
 
@@ -99,6 +101,7 @@ public class MainActivity extends Activity {
             }
         });
 
+        takeOpenNid(getIntent());
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(HOME);
 
@@ -140,6 +143,17 @@ public class MainActivity extends Activity {
         return "application/octet-stream";
     }
 
+    private static void takeOpenNid(Intent i) {
+        if (i != null && i.hasExtra("openNid")) openNid = i.getLongExtra("openNid", 0);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        takeOpenNid(intent);
+    }
+
     /** 有新的自動記帳時，從背景服務叫網頁來拿。 */
     static void ping() {
         MainActivity m = active;
@@ -155,12 +169,33 @@ public class MainActivity extends Activity {
         super.onResume();
         active = this;
         pull();
+        StepTracker.start(this);
         UpdateChecker.check(this, false);
+    }
+
+    /** 計步器有新數字時，叫網頁把步數加到孵化中的蛋。 */
+    static void stepPing() {
+        MainActivity m = active;
+        if (m != null && m.web != null) m.runOnUiThread(() -> m.web.evaluateJavascript("window.__onSteps&&window.__onSteps()", null));
+    }
+
+    void askStepPermission() {
+        requestPermissions(new String[]{Manifest.permission.ACTIVITY_RECOGNITION}, 7);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req == 7) {
+            StepTracker.start(this);
+            if (web != null) web.evaluateJavascript("window.__onSteps&&window.__onSteps();window.__onNative&&window.__onNative()", null);
+        }
     }
 
     @Override
     protected void onPause() {
         active = null;
+        StepTracker.stop(this);
         super.onPause();
     }
 

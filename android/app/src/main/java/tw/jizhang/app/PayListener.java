@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -47,9 +48,9 @@ public class PayListener extends NotificationListenerService {
         if (r == null) return;
 
         String label = appLabel(pkg);
-        boolean added = AutoStore.onDetected(this, pkg, label, text, r, sbn.getKey(), sbn.getPostTime());
-        if (added) {
-            notifyRecorded(label, r);
+        long nid = AutoStore.onDetected(this, pkg, label, text, r, sbn.getKey(), sbn.getPostTime());
+        if (nid > 0) {
+            notifyRecorded(label, r, nid);
             MainActivity.ping();
         }
     }
@@ -68,21 +69,42 @@ public class PayListener extends NotificationListenerService {
         return pkg;
     }
 
-    private void notifyRecorded(String label, Parser.Result r) {
+    /** 通知上的一鍵分類按鈕（Android 最多顯示 3 個）。 */
+    static final String[] QUICK = {"飲食", "交通"};
+
+    private void notifyRecorded(String label, Parser.Result r, long nid) {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         ensureChannel(nm);
         Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        int notifId = (int) (nid & 0x7fffffff);
         String amt = new DecimalFormat("#,##0.##").format(r.amount);
         String what = r.merchant.isEmpty() ? label : r.merchant;
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(("in".equals(r.type) ? "自動記帳 +$" : "自動記帳 −$") + amt)
-                .setContentText(what + " · 點我檢查分類")
+                .setContentText(what + " · 下面按一下就能分類")
                 .setContentIntent(pi)
                 .setAutoCancel(true);
-        nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), b.build());
+        if (!"in".equals(r.type)) {
+            Icon ic = Icon.createWithResource(this, R.drawable.ic_stat);
+            int k = 0;
+            for (String cat : QUICK) {
+                Intent ci = new Intent(this, CatAction.class)
+                        .putExtra("nid", nid).putExtra("cat", cat).putExtra("notif", notifId);
+                PendingIntent cp = PendingIntent.getBroadcast(this, notifId * 4 + (k++), ci,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                b.addAction(new Notification.Action.Builder(ic, cat, cp).build());
+            }
+            Intent oi = new Intent(this, MainActivity.class)
+                    .putExtra("openNid", nid)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent op = PendingIntent.getActivity(this, notifId * 4 + 3, oi,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            b.addAction(new Notification.Action.Builder(ic, "其他分類…", op).build());
+        }
+        nm.notify(notifId, b.build());
     }
 
     static void ensureChannel(NotificationManager nm) {

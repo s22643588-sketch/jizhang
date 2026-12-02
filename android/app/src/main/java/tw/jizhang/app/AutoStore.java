@@ -18,6 +18,7 @@ public final class AutoStore {
     private static final String K_PENDING = "pending";
     private static final String K_SOURCES = "sources";
     private static final String K_RECENT = "recent";
+    private static final String K_OVR = "catOverride";
 
     /** 聊天／簡訊類 App：常出現「付款」字眼但不是真的付款，預設不自動記。 */
     static final Set<String> MESSAGING = new HashSet<>(Arrays.asList(
@@ -46,9 +47,9 @@ public final class AutoStore {
 
     /**
      * 收到一則看起來是付款的通知。
-     * @return true 代表已加入待記帳清單（來源已開啟且不是重複通知）
+     * @return 大於 0 的編號代表已加入待記帳清單（來源已開啟且不是重複通知），0 代表沒加入
      */
-    public static synchronized boolean onDetected(Context c, String pkg, String label, String text,
+    public static synchronized long onDetected(Context c, String pkg, String label, String text,
                                                   Parser.Result r, String key, long time) {
         SharedPreferences p = sp(c);
         JSONObject sources = obj(p, K_SOURCES);
@@ -101,10 +102,12 @@ public final class AutoStore {
             if (!dup) recent.put(pre + pkg + "|" + r.bank, now);
             pruneRecent(recent, now);
 
-            boolean added = false;
+            long added = 0;
             if (enabled && !dup) {
+                long nid = Math.max(now, p.getLong("lastNid", 0) + 1);
                 JSONArray pending = arr(p, K_PENDING);
                 JSONObject o = new JSONObject();
+                o.put("nid", nid);
                 o.put("pkg", pkg);
                 o.put("label", label);
                 o.put("amt", r.amount);
@@ -116,14 +119,41 @@ public final class AutoStore {
                 o.put("text", text.length() > 300 ? text.substring(0, 300) : text);
                 o.put("time", time);
                 pending.put(o);
-                p.edit().putString(K_PENDING, pending.toString()).apply();
-                added = true;
+                p.edit().putString(K_PENDING, pending.toString()).putLong("lastNid", nid).apply();
+                added = nid;
             }
             p.edit().putString(K_SOURCES, sources.toString()).putString(K_RECENT, recent.toString()).apply();
             return added;
         } catch (JSONException e) {
-            return false;
+            return 0;
         }
+    }
+
+    /** 使用者在通知上按了分類：還沒被 App 取走就直接改，已取走就記到待套用清單。 */
+    public static synchronized void setCat(Context c, long nid, String cat) {
+        SharedPreferences p = sp(c);
+        try {
+            JSONArray pending = arr(p, K_PENDING);
+            for (int i = 0; i < pending.length(); i++) {
+                JSONObject o = pending.getJSONObject(i);
+                if (o.optLong("nid") == nid) {
+                    o.put("cat", cat);
+                    p.edit().putString(K_PENDING, pending.toString()).apply();
+                    return;
+                }
+            }
+            JSONObject ovr = obj(p, K_OVR);
+            ovr.put(String.valueOf(nid), cat);
+            p.edit().putString(K_OVR, ovr.toString()).apply();
+        } catch (JSONException ignored) { }
+    }
+
+    /** 網頁端取走「已記帳後才在通知上改分類」的清單（取走後清空）。 */
+    public static synchronized String drainOverrides(Context c) {
+        SharedPreferences p = sp(c);
+        String s = p.getString(K_OVR, "{}");
+        p.edit().putString(K_OVR, "{}").commit();
+        return s;
     }
 
     private static void pruneRecent(JSONObject recent, long now) {

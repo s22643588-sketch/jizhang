@@ -109,6 +109,28 @@ public class Bridge {
     @JavascriptInterface
     public void checkUpdate() { UpdateChecker.check(a, true); }
 
+    // ---------- 計步（孵蛋用） ----------
+    @JavascriptInterface
+    public String stepStatus() { return StepTracker.status(a); }
+
+    @JavascriptInterface
+    public String getSteps() { return String.valueOf(StepTracker.total(a)); }
+
+    @JavascriptInterface
+    public void requestStepPermission() { a.runOnUiThread(a::askStepPermission); }
+
+    /** 通知上按了分類、但那筆已經記進 App 的：{nid: 類別} */
+    @JavascriptInterface
+    public String pullOverrides() { return AutoStore.drainOverrides(a); }
+
+    /** 從通知「其他分類…」打開時要編輯的那筆（取一次就清掉）。 */
+    @JavascriptInterface
+    public String takeOpenNid() {
+        long n = MainActivity.openNid;
+        MainActivity.openNid = 0;
+        return n > 0 ? String.valueOf(n) : "";
+    }
+
     // ---------- 匯出檔案到「下載」資料夾 ----------
     @JavascriptInterface
     public boolean saveFile(String name, String content, String mime) {
