@@ -37,3 +37,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // 去重複邏輯（Dedupe／DedupeCodec）的單元測試：gradle testDebugUnitTest
+    testImplementation 'junit:junit:4.13.2'
+    // Android 內建的 org.json 在單元測試裡只是空殼，測試時換成真的實作
+    testImplementation 'org.json:json:20240303'
+}

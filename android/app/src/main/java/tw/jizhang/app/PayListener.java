@@ -10,10 +10,17 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
+import org.json.JSONObject;
+
 import java.text.DecimalFormat;
+import java.util.ArrayList;
+import java.util.List;
 
 /** 監聽付款通知，解析後放進 AutoStore，並跳一則「已自動記帳」通知。 */
 public class PayListener extends NotificationListenerService {
@@ -26,6 +33,41 @@ public class PayListener extends NotificationListenerService {
         } catch (Throwable ignored) {
             // 任何一則通知格式異常都不能讓服務掛掉
         }
+        releaseHeld();
+        // 店名補給已記進 App 的那一筆時，叫網頁來拿（pullPatches）
+        if (AutoStore.takePatchSignal()) MainActivity.ping();
+    }
+
+    // ---------- 暫緩的次要來源通知（會員集點 App）：5 分鐘後沒有主要來源就記一筆「待確認」 ----------
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable releaser = this::releaseHeld;
+
+    @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        releaseHeld();
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        handler.removeCallbacks(releaser);
+        super.onListenerDisconnected();
+    }
+
+    /** 放出到期的暫緩通知並跳通知；還有沒到期的就排下一次。服務被系統關掉時，網頁取資料時也會放出。 */
+    private void releaseHeld() {
+        try {
+            List<JSONObject> rel = AutoStore.releaseHeld(this);
+            for (JSONObject o : rel) {
+                Parser.Result r = new Parser.Result(o.optDouble("amt", 0), o.optString("type", "out"),
+                        o.optString("merchant", ""));
+                notifyRecorded(o.optString("label", o.optString("pkg", "")), r, o.optLong("nid"));
+            }
+            if (!rel.isEmpty() || AutoStore.takePatchSignal()) MainActivity.ping();
+            handler.removeCallbacks(releaser);
+            long next = AutoStore.nextRelease(this);
+            if (next > 0) handler.postDelayed(releaser, Math.max(1_000L, next - System.currentTimeMillis() + 1_000L));
+        } catch (Throwable ignored) { }
     }
 
     private void handle(StatusBarNotification sbn) {
@@ -38,21 +80,71 @@ public class PayListener extends NotificationListenerService {
         if (ex == null) return;
 
         String title = str(ex.getCharSequence(Notification.EXTRA_TITLE));
+        String sub = str(ex.getCharSequence(Notification.EXTRA_SUB_TEXT));
+        String label = null;
+
+        // 簡訊 App 常把同一寄件人的多封簡訊合併成一則 MessagingStyle 通知並持續更新；
+        // 連續收到時系統還可能合併更新，只送出最後一次。所以要逐則讀 EXTRA_MESSAGES，
+        // 用每則訊息自己的時間戳判斷是不是新簡訊。
+        List<Msg> msgs = messages(ex);
+        if (!msgs.isEmpty()) {
+            CharSequence conv = ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE);
+            String head = conv != null && conv.length() > 0 ? conv.toString() : title;
+            for (Msg m : msgs) {
+                String text = (head + " " + m.text).replaceAll("\\s+", " ").trim();
+                Parser.Result r = Parser.parse(text);
+                if (r == null) continue;
+                if (label == null) label = appLabel(pkg);
+                long at = m.time > 0 ? m.time : sbn.getPostTime();
+                long nid = AutoStore.onDetected(this, pkg, label, text, r, sbn.getKey(), at,
+                        m.text, m.time, true);
+                if (nid > 0) { notifyRecorded(label, r, nid); MainActivity.ping(); }
+            }
+            return;
+        }
+
         CharSequence big = ex.getCharSequence(Notification.EXTRA_BIG_TEXT);
         String body = str(big != null ? big : ex.getCharSequence(Notification.EXTRA_TEXT));
-        String sub = str(ex.getCharSequence(Notification.EXTRA_SUB_TEXT));
         String text = (title + " " + body + " " + sub).replaceAll("\\s+", " ").trim();
         if (text.isEmpty()) return;
 
         Parser.Result r = Parser.parse(text);
         if (r == null) return;
 
-        String label = appLabel(pkg);
-        long nid = AutoStore.onDetected(this, pkg, label, text, r, sbn.getKey(), sbn.getPostTime());
+        label = appLabel(pkg);
+        // 用 Notification.when 區分「同一則通知更新」和「同一個通知 id 送出新的一筆」
+        long nid = AutoStore.onDetected(this, pkg, label, text, r, sbn.getKey(), sbn.getPostTime(),
+                body.isEmpty() ? text : body, n.when, false);
         if (nid > 0) {
             notifyRecorded(label, r, nid);
             MainActivity.ping();
         }
+    }
+
+    private static final class Msg {
+        final String text;
+        final long time;
+        Msg(String text, long time) { this.text = text; this.time = time; }
+    }
+
+    /** 讀 MessagingStyle 的訊息（依時間先後）；不是 MessagingStyle 就回傳空清單。 */
+    private static List<Msg> messages(Bundle ex) {
+        List<Msg> out = new ArrayList<>();
+        Parcelable[] arr;
+        try {
+            arr = ex.getParcelableArray(Notification.EXTRA_MESSAGES);
+        } catch (Throwable e) {
+            return out;
+        }
+        if (arr == null) return out;
+        for (Parcelable pa : arr) {
+            if (!(pa instanceof Bundle)) continue;
+            Bundle b = (Bundle) pa;
+            CharSequence t = b.getCharSequence("text");
+            if (t == null || t.length() == 0) continue;
+            out.add(new Msg(t.toString(), b.getLong("time", 0)));
+        }
+        return out;
     }
 
     private static String str(CharSequence cs) {
@@ -83,8 +175,11 @@ public class PayListener extends NotificationListenerService {
         String what = r.merchant.isEmpty() ? label : r.merchant;
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle(("in".equals(r.type) ? "自動記帳 +$" : "自動記帳 −$") + amt)
-                .setContentText(what + " · 下面按一下就能分類")
+                .setContentTitle((AutoStore.isFlagged(nid) ? "待確認 · " : "")
+                        + ("in".equals(r.type) ? "自動記帳 +$" : "自動記帳 −$") + amt)
+                .setContentText(AutoStore.isFlagged(nid)
+                        ? what + " · 可能和另一筆重複，請到明細確認"
+                        : what + " · 下面按一下就能分類")
                 .setContentIntent(pi)
                 .setAutoCancel(true);
         if (!"in".equals(r.type)) {

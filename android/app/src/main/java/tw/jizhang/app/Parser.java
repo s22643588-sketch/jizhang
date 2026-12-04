@@ -27,6 +27,13 @@ public final class Parser {
     private static final Pattern NOISE = Pattern.compile(
             "(可用|帳戶|錢包|卡片)?餘額[^，,。；;\\n]*|(回饋|點數|紅利|LINE ?POINTS|現金回饋|累積)[^，,。；;\\n]*|額度[^，,。；;\\n]*");
 
+    // 點數不是金額：「獲得 1 點」「OPENPOINT 3點」（後面接數字的「14點30分」是時間，不刪）
+    private static final Pattern POINTS = Pattern.compile("[0-9０-９][0-9０-９,，]*\\s*點(?![0-9０-９鐘半])");
+
+    // 有寫「實付／實際支付」時，那才是真正付出去的錢（例如點數折抵後）。要在去掉點數、回饋片段之前找。
+    private static final Pattern AMT_PAID = Pattern.compile(
+            "(?:實付金額|實付|實際支付|實際付款)[:：為\\s]*(?:NT\\$|NTD|\\$|＄)?\\s*([0-9][0-9,，]*(?:\\.[0-9]{1,2})?)");
+
     private static final Pattern AMT_PREFIX = Pattern.compile(
             "(?:NT\\$|NTD|TWD|新臺幣|新台幣|臺幣|台幣|＄|\\$)\\s*([0-9][0-9,，]*(?:\\.[0-9]{1,2})?)");
     private static final Pattern AMT_LABEL = Pattern.compile(
@@ -93,8 +100,9 @@ public final class Parser {
         boolean in = IN.matcher(t).find();
         if (!out && !in) return null;
 
-        String clean = NOISE.matcher(t).replaceAll(" ");
-        double amt = firstAmount(AMT_PREFIX, clean);
+        String clean = POINTS.matcher(NOISE.matcher(t).replaceAll(" ")).replaceAll(" ");
+        double amt = firstAmount(AMT_PAID, t);
+        if (amt <= 0) amt = firstAmount(AMT_PREFIX, clean);
         if (amt <= 0) amt = firstAmount(AMT_LABEL, clean);
         if (amt <= 0) amt = firstAmount(AMT_SUFFIX, clean);
         if (amt <= 0 || amt >= 10_000_000) return null;

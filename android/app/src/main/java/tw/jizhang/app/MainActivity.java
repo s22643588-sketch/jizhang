@@ -63,10 +63,12 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (!HOST.equals(u.getHost())) return null;
-                String path = u.getPath();
-                if (path == null || path.equals("/") || path.isEmpty()) path = "/index.html";
+                String path = assetPath(u.getPath());
+                if (path == null) {
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), null);
+                }
                 try {
-                    InputStream in = getAssets().open("www" + path);
+                    InputStream in = getAssets().open(path);
                     WebResourceResponse r = new WebResourceResponse(mime(path), "utf-8", in);
                     Map<String, String> h = new HashMap<>();
                     h.put("Cache-Control", "no-cache");
@@ -133,13 +135,52 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static String mime(String path) {
-        if (path.endsWith(".html")) return "text/html";
-        if (path.endsWith(".js")) return "application/javascript";
-        if (path.endsWith(".css")) return "text/css";
-        if (path.endsWith(".png")) return "image/png";
-        if (path.endsWith(".svg")) return "image/svg+xml";
-        if (path.endsWith(".json") || path.endsWith(".webmanifest")) return "application/json";
+    /**
+     * 網址路徑 → APK 裡的 assets 路徑（www/...），支援子資料夾（例如 www/img/pets/live/fox1.webp）。
+     * 只能讀 www 底下：含 ".."、"."、反斜線或控制字元的路徑一律回傳 null（404）。
+     * Uri.getPath() 已經把 %2e%2e 之類的編碼解開，所以這裡檢查的是解碼後的路徑。
+     */
+    static String assetPath(String path) {
+        if (path == null || path.isEmpty() || path.equals("/")) return "www/index.html";
+        StringBuilder out = new StringBuilder("www");
+        for (String seg : path.split("/")) {
+            if (seg.isEmpty()) continue;                      // 開頭的 / 或連續的 //
+            if (seg.equals("..") || seg.equals(".")) return null;
+            for (int i = 0; i < seg.length(); i++) {
+                char ch = seg.charAt(i);
+                if (ch == '\\' || ch < 0x20 || ch == 0x7f) return null;
+            }
+            out.append('/').append(seg);
+        }
+        return out.length() == 3 ? "www/index.html" : out.toString();
+    }
+
+    static String mime(String path) {
+        String p = path.toLowerCase(java.util.Locale.ROOT);
+        if (p.endsWith(".html") || p.endsWith(".htm")) return "text/html";
+        if (p.endsWith(".js") || p.endsWith(".mjs")) return "application/javascript";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".webmanifest")) return "application/manifest+json";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".webp")) return "image/webp";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".gif")) return "image/gif";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".avif")) return "image/avif";
+        if (p.endsWith(".ico")) return "image/x-icon";
+        if (p.endsWith(".woff2")) return "font/woff2";
+        if (p.endsWith(".woff")) return "font/woff";
+        if (p.endsWith(".ttf")) return "font/ttf";
+        if (p.endsWith(".otf")) return "font/otf";
+        if (p.endsWith(".mp3")) return "audio/mpeg";
+        if (p.endsWith(".ogg")) return "audio/ogg";
+        if (p.endsWith(".wav")) return "audio/wav";
+        if (p.endsWith(".mp4")) return "video/mp4";
+        if (p.endsWith(".webm")) return "video/webm";
+        if (p.endsWith(".wasm")) return "application/wasm";
+        if (p.endsWith(".txt")) return "text/plain";
+        if (p.endsWith(".csv")) return "text/csv";
         return "application/octet-stream";
     }
 
@@ -158,6 +199,11 @@ public class MainActivity extends Activity {
     static void ping() {
         MainActivity m = active;
         if (m != null) m.runOnUiThread(m::pull);
+    }
+
+    /** 給 Bridge 用（例如振動回饋）；Activity 銷毀後是 null。只能在 UI 執行緒使用。 */
+    WebView webView() {
+        return web;
     }
 
     private void pull() {
@@ -231,6 +277,7 @@ public class MainActivity extends Activity {
         if (web != null) {
             web.removeJavascriptInterface("Android");
             web.destroy();
+            web = null; // 還在排隊的 UI 工作（例如振動回饋）不會碰到已銷毀的 WebView
         }
         super.onDestroy();
     }

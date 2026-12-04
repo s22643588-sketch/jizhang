@@ -32,6 +32,7 @@ jobs:
           mkdir -p android/app/src/main/assets/www
           cp index.html manifest.webmanifest sw.js android/app/src/main/assets/www/
           cp -r icons android/app/src/main/assets/www/
+          cp -r img android/app/src/main/assets/www/
 
       - name: 還原簽章金鑰
         id: key
