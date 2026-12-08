@@ -62,22 +62,24 @@ public final class AutoStore {
                                                   Parser.Result r, String key, long time,
                                                   String body, long msgTime, boolean fromMessages) {
         SharedPreferences p = sp(c);
-        JSONObject sources = obj(p, K_SOURCES);
+        JSONObject sources = migrated(p);
         try {
             boolean msg = MESSAGING.contains(pkg);
             // 簡訊 App 裡的銀行刷卡簡訊例外：有銀行名稱就算
             boolean bankSms = SMS_APPS.contains(pkg) && !r.bank.isEmpty();
-            // LINE 裡的 LINE Pay 通知例外：標題或內容有 LINE Pay 才算
+            // LINE 裡的 LINE Pay 通知例外：標題或內容有 LINE Pay 才算（LINE Pay 是支付工具，預設關閉）
             boolean linePay = "jp.naver.line.android".equals(pkg) && text.contains("LINE Pay");
+            // 支付工具 App 自己發的通知不記帳（第 2 階段）：預設關閉，使用者可以自己打開
+            boolean wallet = Wallets.isWallet(pkg, label);
             JSONObject s = sources.optJSONObject(pkg);
             if (s == null) {
                 s = new JSONObject();
                 s.put("label", label);
-                s.put("enabled", !msg || linePay);
+                s.put("enabled", !msg && !wallet);
                 s.put("msg", msg);
                 s.put("count", 0);
             }
-            if (linePay && !s.optBoolean("lineChecked")) { s.put("enabled", true); s.put("lineChecked", true); }
+            if (wallet) s.put("wallet", true);
             if (bankSms && !s.optBoolean("smsChecked")) { s.put("enabled", true); s.put("smsChecked", true); }
             s.put("label", label);
             s.put("count", s.optInt("count") + 1);
@@ -98,10 +100,16 @@ public final class AutoStore {
             // 會員點數 App（OPENPOINT 等）是次要來源：它提到的銀行常是廣告，不拿來比對
             String loyaltyChain = Stores.loyaltyChain(pkg, label);
             boolean loyalty = !loyaltyChain.isEmpty();
+            boolean xfer = "transfer".equals(r.type);
+            if (xfer && loyalty) { ed.apply(); return 0; }   // 會員點數 App 不會有真的轉帳
+            if (xfer && r.bank.isEmpty()) fillOwnBank(r, Parser.bankOf(label));   // 銀行 App 的名稱，例如「國泰世華CUBE」
             String bank = loyalty ? "" : r.bank;
             String last4 = loyalty ? "" : r.last4;
+            // 轉帳的兩側（轉出／轉入、扣繳／收到繳款）在 Dedupe 裡當成不同類型，不會和消費互相抵銷；
+            // 同一側被簡訊和銀行 App 各送一次則照第 1 階段的規則抵銷。兩側的配對見 Transfers。
+            String evType = xfer ? "x:" + r.kind + ":" + r.dir : r.type;
             Dedupe.Event ev = new Dedupe.Event(pkg, key, body, msgTime, fromMessages,
-                    r.amount, r.type, bank, last4);
+                    r.amount, evType, bank, last4);
             ev.loyalty = loyalty;
             ev.chain = loyalty ? loyaltyChain : Stores.chainOf(text + " " + r.merchant);
             if (!enabled) {
@@ -117,6 +125,14 @@ public final class AutoStore {
             // 次要來源（會員集點 App）提供的店名：通知裡有店名就用，沒有就用連鎖名稱
             String ownStore = !r.merchant.isEmpty() ? r.merchant : (loyalty ? Stores.displayName(loyaltyChain) : "");
             long added = 0;
+            if (xfer && (v == Dedupe.Verdict.NEW || v == Dedupe.Verdict.MAYBE_DUP)) {
+                added = onTransfer(p, ed, pending, patches, st, v, pkg, label, r, text, time, now);
+                ed.putString(K_PENDING, pending.toString()).putString(K_PATCH, patches.toString());
+                ed.putString(K_DEDUPE, DedupeCodec.save(st)).remove(K_RECENT);
+                ed.apply();
+                if (added > 0 && v == Dedupe.Verdict.MAYBE_DUP) markFlagged(added);
+                return added;
+            }
             switch (v) {
                 case NEW:
                 case MAYBE_DUP: {
@@ -177,6 +193,115 @@ public final class AutoStore {
         o.put("time", time);
         o.put("source", secondary ? "secondary" : "primary");
         return o;
+    }
+
+    // ── 支付工具開關的升級遷移（第 2 階段）────────────────────
+    private static final String K_WALLET_MIG = "walletMig";
+
+    /** 讀來源設定；第一次執行時把已開啟的支付工具改成關閉（舊值存在 prevEnabled）。 */
+    private static JSONObject migrated(SharedPreferences p) {
+        JSONObject sources = obj(p, K_SOURCES);
+        if (p.getInt(K_WALLET_MIG, 0) >= Wallets.MIGRATION) return sources;
+        Wallets.migrate(sources);
+        p.edit().putString(K_SOURCES, sources.toString()).putInt(K_WALLET_MIG, Wallets.MIGRATION).apply();
+        return sources;
+    }
+
+    // ── 轉帳與繳卡費（第 2 階段）────────────────────────────
+    private static final String K_XFER = "xfer";
+
+    /** 通知文字沒寫銀行時，用銀行 App 的名稱補「發通知的這個帳戶」的銀行。 */
+    private static void fillOwnBank(Parser.Result r, String bank) {
+        if (bank.isEmpty()) return;
+        if ("out".equals(r.dir)) {
+            if (r.fromBank.isEmpty()) r.fromBank = bank;
+            // 扣繳「本行」信用卡款：Parser 看不到銀行名稱時，信用卡也是這家
+            if ("cardpay".equals(r.kind) && r.toBank.isEmpty() && r.rawHome) r.toBank = bank;
+        } else if (r.toBank.isEmpty()) {
+            r.toBank = bank;
+        }
+        r.bank = bank;
+    }
+
+    /**
+     * 轉帳類通知（Dedupe 判斷是新的一則之後）：和另一側配對。
+     * 確定是同一筆 → 不另外記，把這則知道的帳戶資料補給已記下的那一筆；否則記一筆 type:"transfer"。
+     * @return 新記下的編號；配成一筆時回傳 0
+     */
+    private static long onTransfer(SharedPreferences p, SharedPreferences.Editor ed, JSONArray pending,
+                                   JSONObject patches, Dedupe.State st, Dedupe.Verdict v, String pkg,
+                                   String label, Parser.Result r, String text, long time, long now)
+            throws JSONException {
+        Transfers.State ts = Transfers.load(p.getString(K_XFER, null));
+        Transfers.Rec e = new Transfers.Rec();
+        e.kind = r.kind;
+        e.dir = r.dir;
+        e.amount = r.amount;
+        e.time = now;
+        e.fromBank = r.fromBank; e.fromLast4 = r.fromLast4;
+        e.toBank = r.toBank; e.toLast4 = r.toLast4;
+        Transfers.Match m = Transfers.match(ts, e, now);
+        long added = 0;
+        if (m != null && m.sure) {
+            // 已記下的那一筆補上帳戶資料（m.other 已經合併了這則的資料）
+            patchTransfer(pending, patches, m.other);
+            if (v == Dedupe.Verdict.NEW && st.lastGroup != null) st.lastGroup.nid = m.other.nid;
+        } else {
+            JSONObject o = item(pkg, label, r, r.bank, r.last4, text, time, false);
+            o.put("kind", r.kind);
+            o.put("dir", r.dir);
+            o.put("from", party(r.fromBank, r.fromLast4, r.fromName));
+            o.put("to", party(r.toBank, r.toLast4, r.toName));
+            if (m != null && m.other.nid > 0) o.put("pairOf", m.other.nid);
+            if (v == Dedupe.Verdict.MAYBE_DUP) flag(o, st.lastDupOf, st.lastReason);
+            long nid = nextNid(p, ed, now);
+            o.put("nid", nid);
+            pending.put(o);
+            if (v == Dedupe.Verdict.NEW && st.lastGroup != null) st.lastGroup.nid = nid;
+            e.nid = nid;
+            Transfers.add(ts, e);
+            added = nid;
+        }
+        ed.putString(K_XFER, Transfers.save(ts));
+        return added;
+    }
+
+    private static JSONObject party(String bank, String last4, String name) throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("bank", bank == null ? "" : bank);
+        o.put("last4", last4 == null ? "" : last4);
+        o.put("name", name == null ? "" : name);
+        return o;
+    }
+
+    /** 把配對後的帳戶資料補給那一筆：還在待記帳清單就直接改，已被網頁取走就放進 patch。 */
+    private static void patchTransfer(JSONArray pending, JSONObject patches, Transfers.Rec rec)
+            throws JSONException {
+        if (rec.nid <= 0) return;
+        for (int i = 0; i < pending.length(); i++) {
+            JSONObject o = pending.optJSONObject(i);
+            if (o == null || o.optLong("nid") != rec.nid) continue;
+            fillParty(o, "from", rec.fromBank, rec.fromLast4);
+            fillParty(o, "to", rec.toBank, rec.toLast4);
+            o.put("paired", true);
+            return;
+        }
+        String k = String.valueOf(rec.nid);
+        if (patches.optJSONObject(k) == null && patches.length() >= 200) return;
+        JSONObject x = patches.optJSONObject(k);
+        if (x == null) x = new JSONObject();
+        x.put("from", party(rec.fromBank, rec.fromLast4, ""));
+        x.put("to", party(rec.toBank, rec.toLast4, ""));
+        x.put("paired", true);
+        patches.put(k, x);
+        patchSignal = true;
+    }
+
+    private static void fillParty(JSONObject o, String key, String bank, String last4) throws JSONException {
+        JSONObject x = o.optJSONObject(key);
+        if (x == null) { x = party("", "", ""); o.put(key, x); }
+        if (x.optString("bank", "").isEmpty() && !bank.isEmpty()) x.put("bank", bank);
+        if (x.optString("last4", "").isEmpty() && !last4.isEmpty()) x.put("last4", last4);
     }
 
     /** 標成「待確認（可能重複）」。 */
@@ -336,7 +461,7 @@ public final class AutoStore {
     }
 
     public static synchronized String sources(Context c) {
-        JSONObject sources = obj(sp(c), K_SOURCES);
+        JSONObject sources = migrated(sp(c));
         JSONArray out = new JSONArray();
         Iterator<String> it = sources.keys();
         try {
@@ -348,6 +473,10 @@ public final class AutoStore {
                 o.put("label", s.optString("label", pkg));
                 o.put("enabled", s.optBoolean("enabled"));
                 o.put("msg", s.optBoolean("msg"));
+                // 支付工具（第 2 階段）：wallet=true 的來源，網頁要放在「支付工具」區、說明預設不記帳
+                boolean w = s.optBoolean("wallet") || Wallets.isWallet(pkg, s.optString("label", ""));
+                o.put("wallet", w);
+                if (s.has("prevEnabled")) o.put("prevEnabled", s.optBoolean("prevEnabled"));
                 o.put("count", s.optInt("count"));
                 o.put("sample", s.optString("sample"));
                 o.put("last", s.optLong("last"));
@@ -359,7 +488,7 @@ public final class AutoStore {
 
     public static synchronized void setEnabled(Context c, String pkg, boolean on) {
         SharedPreferences p = sp(c);
-        JSONObject sources = obj(p, K_SOURCES);
+        JSONObject sources = migrated(p);
         JSONObject s = sources.optJSONObject(pkg);
         if (s == null) return;
         try {

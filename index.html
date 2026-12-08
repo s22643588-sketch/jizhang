@@ -40,6 +40,16 @@ input{outline-color:var(--color-accent)}
 .back{font-size:14px;color:var(--color-accent-700)}
 .item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:16px;background:var(--color-surface)}
 .item:active{background:var(--color-neutral-300)}
+.trRow{display:flex;align-items:center;gap:8px}
+.trRow>b{font-size:13px;font-weight:600;color:var(--color-neutral-700);flex:none;width:18px}
+.balchip{display:inline-flex;align-items:center;min-height:36px;padding:0 8px;margin:-8px 0 -8px 0;font-size:12px;font-weight:600;color:var(--color-accent-800)}
+.balchip.unset{color:var(--color-accent-2-700);font-weight:400}
+.achIco{position:relative;width:44px;height:44px;flex:none;display:block}
+.achIco img{width:44px;height:44px;display:block}
+.achIco img.achGray{filter:grayscale(1) opacity(.45)}
+.achIco .achLock{position:absolute;right:-2px;bottom:-2px;width:18px;height:18px;border-radius:50%;background:var(--color-neutral-700);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--color-surface)}
+.achIco.noimg .achLock{display:none}
+.achIco.noimg .glyph{display:flex!important}
 .glyph{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;flex:none}
 .tag{font-size:10px;padding:2px 7px;border-radius:999px;background:var(--color-bg);color:var(--color-accent-700)}
 .noscrollbar{scrollbar-width:none}.noscrollbar::-webkit-scrollbar{display:none}
@@ -47,7 +57,7 @@ input{outline-color:var(--color-accent)}
 .dupbar{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;border-radius:14px;background:#fff3e0;color:#9a4a00;font-size:14px;font-weight:600}
 .dupcard{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:16px;background:#fff3e0;color:#5d3200}
 .dupcard .row{gap:8px;flex-wrap:wrap}.dupcard .chip{min-height:44px;display:inline-flex;align-items:center;padding:0 14px;border-radius:999px;font-size:14px;background:var(--color-bg);color:var(--color-text)}
-.dupcard .chip.pri{background:var(--color-accent-700);color:var(--color-bg);font-weight:600}.dupcard .chip.warn{color:#b3261e}
+.dupcard .chip.pri,.chip.pri{background:var(--color-accent-700);color:var(--color-bg);font-weight:600}.dupcard .chip.warn{color:#b3261e}
 .inp{font-size:15px;padding:11px 12px;border-radius:12px;border:1px solid var(--color-divider);background:var(--color-bg);width:100%;min-width:0}
 .btn{font-size:16px;font-weight:600;padding:14px;border:0;border-radius:16px;background:var(--color-accent-700);color:var(--color-bg);cursor:pointer;width:100%}
 .btn:active{background:var(--color-accent-800)}
@@ -76,7 +86,7 @@ input{outline-color:var(--color-accent)}
 #backdrop.on{opacity:1;pointer-events:auto}
 #sheet{position:absolute;left:0;right:0;bottom:0;z-index:7;transform:translateY(105%);transition:transform .34s cubic-bezier(.2,.8,.2,1);background:var(--color-bg);border-radius:28px 28px 0 0;padding:10px 20px calc(18px + var(--sab));display:flex;flex-direction:column;gap:11px;box-shadow:var(--shadow-lg);max-height:96dvh;overflow-y:auto}
 #sheet.on{transform:translateY(0)}
-.seg{display:grid;grid-template-columns:1fr 1fr;padding:4px;border-radius:14px;background:var(--color-surface)}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:4px;border-radius:14px;background:var(--color-surface)}
 .seg span{text-align:center;padding:8px;border-radius:11px;font-size:14px;color:var(--color-neutral-700)}
 .seg span.on{background:var(--color-bg);color:var(--color-text);box-shadow:var(--shadow-sm)}
 .cats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
@@ -267,6 +277,23 @@ function postFixed(){
   return n;
 }
 
+/* ========== 預算：可花＝每月預算－本月固定支出 ==========
+   - 固定支出從月初就先預留（還沒扣款也算），只扣支出、不加回固定收入。
+   - 已入帳的固定支出（交易上有 fixed:<固定項目 id>）算在「固定」裡，不再算進可花的花費 → 預留和實際入帳只算一次。
+     預留金額：這個月已入帳 → 用實際入帳金額（使用者改過金額也照實際）；入帳後被使用者刪掉 → 0；還沒入帳 → 固定項目的金額。
+   - 固定項目已被移除、但這個月已入帳的紀錄，仍算在「固定」裡。 */
+function fixedDue(f,ym){const s=f.since||f.created;if(!s)return true;const sy=ymOf(s);if(ym!==sy)return ym>sy;return ym+'-'+pad(Math.min(f.day,daysIn(ym)))>=s;}
+function budOf(ym){
+  const outs=monthTx(ym).filter(t=>t.type==='out'),fo=D.fixed.filter(f=>(f.type||'out')==='out'&&fixedDue(f,ym)),ids=new Set(fo.map(f=>f.id));
+  let res=0;const catPend={};
+  for(const f of fo){const ps=outs.filter(t=>t.fixed===f.id);
+    if(ps.length)res+=ps.reduce((a,t)=>a+t.amt,0);
+    else if(!D.posted[f.id+'|'+ym]){res+=f.amt;const c=f.cat||'其他';catPend[c]=(catPend[c]||0)+f.amt;}}
+  for(const t of outs)if(t.fixed&&!ids.has(t.fixed))res+=t.amt;
+  const spent=outs.filter(t=>!t.fixed).reduce((a,t)=>a+t.amt,0),avail=D.budget-res;
+  return {budget:D.budget,res,avail,spent,remain:avail-spent,catPend};
+}
+
 /* ========== 自動記帳（App 版：從付款通知來的紀錄） ========== */
 const CAT_RULES=[
  ['飲食',/全家|7-?ELEVEN|7-?11|統一超商|萊爾富|OK ?mart|全聯|家樂福|美廉社|麥當勞|肯德基|摩斯|星巴克|STARBUCKS|路易莎|cama|85度C|Foodpanda|Uber ?Eats|吉野家|鼎泰豐|餐|食|飯|麵|咖啡|茶|飲|便當|早餐|超商|超市/i],
@@ -295,6 +322,73 @@ function cardAcc(a){
   acc={id:'card:'+(bank||pay)+':'+l4,name,g:(l4?(bank||'卡'):(pay||bank))[0],sub:l4?(bank||'信用卡')+' 末四碼 '+l4:(pay?'行動支付':bank),on:true,bank,last4:l4,pay:l4?'':pay};
   D.accs.push(acc);return acc;
 }
+/* ========== 自動記帳的轉帳（安卓交接：docs/打包/第2階段_支付工具與轉帳.md 第 6 章） ==========
+   pullPending 的一筆 type:'transfer'，kind:'cardpay'（繳卡費）｜'transfer'（一般轉帳、匯款），
+   dir:'out'｜'in'（從發通知的帳戶看），from／to＝{bank,last4,name}（不知道是空字串），可能有 pairOf、paired、maybeDup。
+   判斷（6-3）：
+   - cardpay：一律是轉帳（銀行 → 信用卡），不算收支、不給金幣經驗。信用卡：有末四碼就用 cardAcc 找或建立；
+     沒有 → 同一家銀行唯一的信用卡；再沒有 → 未指定。銀行：對到自己的帳戶，或扣款通知本身帶的帳戶；對不到 → 未指定（讓使用者選）。
+   - transfer：發通知的那一側一定是自己的帳戶（對不到就依銀行＋末四碼建立銀行帳戶，沒有末四碼就用銀行 App 的帳戶）；
+     對方那一側「對得到使用者的帳戶」→ 轉帳；對不到 → dir:'out' 記支出、dir:'in' 記收入（和第 1 階段結果相同，不會漏記）。
+   帳戶比對：銀行相同（或帳戶沒填銀行），而且末四碼兩邊都有、相同。只有銀行名稱相同不算。
+   原始資料存在 tx.xf={kind,dir,from,to}，給晚到的 patch 和 pairOf 合併用。 */
+const xs=o=>({bank:String(o&&o.bank||'').trim(),last4:String(o&&o.last4||'').replace(/\D/g,'').slice(-4),name:String(o&&o.name||'').trim()});
+function ownAcc(x,notKind){if(!x||!x.last4)return null;
+  const m=D.accs.filter(a=>a.last4===x.last4&&(!x.bank||!a.bank||a.bank===x.bank)&&(!notKind||accKind(a)!==notKind));return m.length===1?m[0]:null;}
+function pkgAcc(a){const pkg=String(a.pkg||'unknown'),id='pkg:'+pkg,label=String(a.label||a.pkg||'自動記帳');   /* O-1：缺 pkg／label 時給預設值 */
+  let acc=D.accs.find(x=>x.id===id||(x.pkgs||[]).includes(pkg))||D.accs.find(x=>x.name===label);
+  if(!acc){acc={id,name:label,g:label[0],sub:'自動記帳',on:true};D.accs.push(acc);}
+  if(acc.id!==id&&!(acc.pkgs||[]).includes(pkg))acc.pkgs=[...(acc.pkgs||[]),pkg];
+  return acc;}
+/* 發通知的自己帳戶（銀行帳戶）：對不到就依銀行＋末四碼建立；沒有末四碼回傳 null */
+function selfAcc(x){let acc=ownAcc(x,'card');if(acc)return acc;if(!x.last4)return null;
+  const id='bank:'+x.bank+':'+x.last4;acc=D.accs.find(z=>z.id===id);if(acc)return acc;
+  acc={id,name:(x.bank||'銀行')+' *'+x.last4,g:(x.bank||'銀')[0],sub:(x.bank||'銀行')+' 帳號末四碼 '+x.last4,on:true,kind:'bank',bank:x.bank,last4:x.last4};
+  D.accs.push(acc);return acc;}
+function cardOf(x){if(x.last4){const a=cardAcc({bank:x.bank,last4:x.last4});if(a&&!a.kind)a.kind='card';return a;}
+  const m=D.accs.filter(a=>accKind(a)==='card'&&(x.bank?(a.bank===x.bank||(a.name||'').includes(x.bank)):true)&&a.on!==false);return m.length===1?m[0]:null;}
+const accName=id=>id?accOf(id).name:'未指定帳戶';
+function xferTx(a){
+  const f=xs(a.from),t=xs(a.to),dir=a.dir==='in'?'in':'out',kind=a.kind==='cardpay'?'cardpay':'transfer',d=new Date(a.time||Date.now());
+  const base={id:uid(),amt:+a.amt,date:ymd(d),t:hm(d),auto:true,raw:a.text||'',nid:a.nid!=null&&a.nid!==''?String(a.nid):'',ca:today(),cts:Date.now(),xf:{kind,dir,from:f,to:t}};
+  if(a.paired===true)base.paired=true;
+  if(kind==='cardpay'){
+    const card=cardOf(t),bank=ownAcc(f,'card')||(dir==='out'?selfAcc(f):null);
+    return {...base,type:'tr',from:bank?bank.id:'',to:card?card.id:'',src:bank?bank.id:card?card.id:'',cat:'轉帳',name:'繳卡費'};
+  }
+  const mine=dir==='out'?f:t,other=dir==='out'?t:f;
+  const self=selfAcc(mine)||pkgAcc(a),o=ownAcc(other);
+  if(o&&o.id!==self.id)return {...base,type:'tr',from:dir==='out'?self.id:o.id,to:dir==='out'?o.id:self.id,src:dir==='out'?self.id:o.id,cat:'轉帳',name:'轉帳'};
+  const who=other.name||((other.bank||other.last4)?(other.bank+(other.last4?' *'+other.last4:'')).trim():'');
+  const name=dir==='in'?(/薪/.test(a.text||'')?'薪資轉入':who?who+' 匯入':'轉入'):(who?'轉給 '+who:'轉出');
+  return {...base,type:dir,src:self.id,cat:guessCat(dir,(a.text||'')+' '+name),name};
+}
+/* 6-4 pairOf：Android 不確定的另一側。兩筆方向相反、同金額，而且各自的帳戶（轉出那筆的自己帳戶、轉入那筆的自己帳戶）
+   是使用者不同的兩個帳戶 → 自動合併成一筆轉帳：保留先記的那筆，這筆不記；可以在修改畫面「復原成兩筆」 */
+const selfOf=t=>t.type==='tr'?(t.xf&&t.xf.dir==='in'?t.to:t.from):t.src;
+function tryMerge(e,n){
+  if(!e||!e.xf||!n.xf||e.xf.kind!=='transfer'||n.xf.kind!=='transfer'||e.xf.dir===n.xf.dir||+e.amt!==+n.amt||e.merged)return false;
+  const so=e.xf.dir==='out'?e:n,si=e.xf.dir==='out'?n:e,fo=selfOf(so),ti=selfOf(si);
+  if(!fo||!ti||fo===ti||!D.accs.some(a=>a.id===fo)||!D.accs.some(a=>a.id===ti))return false;
+  const prev=JSON.parse(JSON.stringify(e));delete prev.rw;delete prev.rb;
+  if(isRec(e))reclaimRw(e);delete e.rw;delete e.rb;
+  Object.assign(e,{type:'tr',from:fo,to:ti,src:fo,cat:'轉帳',name:'轉帳',merged:{prev,other:n}});
+  return true;
+}
+/* 復原：先記的那筆回到合併前的樣子，另一筆照原本的判斷補記（不再給金幣） */
+function unmerge(e){if(!e||!e.merged)return;const {prev,other}=e.merged;
+  Object.keys(e).forEach(k=>delete e[k]);Object.assign(e,prev);other.id=uid();other.unmerged=true;e.unmerged=true;D.txs.push(other);}
+/* 6-5 patch 的 from／to：只補空欄位，補完重新對應一次帳戶（使用者改過的紀錄不動） */
+function patchXfer(t,v){
+  ['from','to'].forEach(k=>{if(!v[k])return;const nv=xs(v[k]),cur=t.xf[k];for(const f of ['bank','last4','name'])if(!cur[f]&&nv[f])cur[f]=nv[f];});
+  if(v.paired===true)t.paired=true;
+  if(t.ue)return;
+  const x=t.xf;
+  if(x.kind==='cardpay'){if(!t.to){const c=cardOf(x.to);if(c)t.to=c.id;}if(!t.from){const b=ownAcc(x.from,'card');if(b)t.from=b.id;}t.src=t.from||t.to;return;}
+  if(t.type!=='tr'){const other=x.dir==='out'?x.to:x.from,o=ownAcc(other);
+    if(o&&o.id!==t.src){if(isRec(t))reclaimRw(t);delete t.rw;delete t.rb;const me=t.src;
+      Object.assign(t,{type:'tr',from:x.dir==='out'?me:o.id,to:x.dir==='out'?o.id:me,cat:'轉帳',name:'轉帳'});t.src=t.from;}}
+}
 function pullAuto(){
   if(!NATIVE||!D.onboarded)return 0;
   applyOverrides();
@@ -302,15 +396,17 @@ function pullAuto(){
   if(!Array.isArray(arr))arr=[];
   /* 沒有新紀錄也要取 patch（Android 產生 patch 時會通知網頁，但這時 pending 可能是空的） */
   if(!arr.length){if(applyPatches()){persist();if(!U.sheet)render();}openNidTx();return 0;}
-  let last=null;const added=[];
-  for(const a of arr){
-    const id='pkg:'+a.pkg,label=a.label||a.pkg;
-    let acc=cardAcc(a);
-    if(!acc){
-    acc=D.accs.find(x=>x.id===id||(x.pkgs||[]).includes(a.pkg))||D.accs.find(x=>x.name===label);
-    if(!acc){acc={id,name:label,g:label[0],sub:'自動記帳',on:true};D.accs.push(acc);}
-    if(acc.id!==id&&!(acc.pkgs||[]).includes(a.pkg))acc.pkgs=[...(acc.pkgs||[]),a.pkg];
+  let last=null;const added=[],merged=[];
+  for(const a of arr){try{   /* O-1：單筆出錯只略過那一筆，其他照記，最後一定存檔 */
+    if(!a||typeof a!=='object')throw new Error('not an object');
+    if(a.type==='transfer'){
+      const tx=xferTx(a);
+      if(a.source==='primary'||a.source==='secondary')tx.via=a.source;
+      if(a.maybeDup===true){tx.maybeDup=true;tx.dupReason=String(a.dupReason||'');if(a.dupOf!=null&&a.dupOf!=='')tx.dupOf=String(a.dupOf);}
+      if(a.pairOf!=null&&a.pairOf!==''){const e=D.txs.find(x=>x.nid===String(a.pairOf));if(tryMerge(e,tx)){last=e;merged.push(e);continue;}}
+      D.txs.push(tx);if(isRec(tx))D.xp++;last=tx;added.push(tx);continue;
     }
+    let acc=cardAcc(a)||pkgAcc(a);
     const d=new Date(a.time||Date.now()),type=a.type==='in'?'in':'out',name=(a.merchant||'').trim()||acc.name;
     const mk=(a.merchant||'').trim(),learned=mk&&D.mcat&&D.mcat[mk];
     if(a.cat&&mk){D.mcat=D.mcat||{};D.mcat[mk]=a.cat;}
@@ -319,17 +415,20 @@ function pullAuto(){
     if(a.source==='primary'||a.source==='secondary')tx.via=a.source;
     if(a.maybeDup===true){tx.maybeDup=true;tx.dupReason=String(a.dupReason||'');if(a.dupOf!=null&&a.dupOf!=='')tx.dupOf=String(a.dupOf);}
     D.txs.push(tx);D.xp++;last=tx;added.push(tx);
-  }
-  applyPatches();   /* 規格：在 pullPending 之後取（放出暫緩通知時可能產生新的 patch） */
-  U.tqHold=[];onRecords(added,true);const held=U.tqHold;U.tqHold=null;
+  }catch(e){try{console.warn('[自動記帳] 略過一筆無法處理的紀錄',e&&e.message,JSON.stringify(a).slice(0,300));}catch(_){}}}
+  try{applyPatches();}catch(e){console.warn('[自動記帳] patch 失敗',e&&e.message);}   /* 規格：在 pullPending 之後取（放出暫緩通知時可能產生新的 patch） */
+  U.tqHold=[];onRecords(added.filter(isRec),true);const held=U.tqHold;U.tqHold=null;
   persist();
   if(!U.sheet)render();
   openNidTx();
-  const nDup=added.filter(t=>t.maybeDup).length;
-  if(arr.length===1)toast(`${esc(D.petName||'夥伴')} · 自動記帳`,`${esc(accOf(last.src).name)} ${last.type==='in'?'入帳':'付款'} $${fmt(last.amt)}`,last.maybeDup?`${esc(last.name)} · 可能和另一筆重複，點一下確認`:`${esc(last.name)} · 已自動記入「${last.cat}」，點一下修改`,last.id,{first:true});
-  else toast(`${esc(D.petName||'夥伴')} · 自動記帳`,`幫你記了 ${arr.length} 筆`,nDup?`其中 ${nDup} 筆可能重複，到「明細」確認`:'點「明細」可以檢查、修改分類',null,{first:true});
+  if(!last){held.forEach(j=>tqAdd(j));showNextToast();return 0;}   /* 整批都無法處理 */
+  const nOk=added.length+merged.length,nDup=added.filter(t=>t.maybeDup).length;
+  if(nOk===1&&merged.length)toast(`${esc(D.petName||'夥伴')} · 自動記帳`,`自己帳戶互轉 $${fmt(last.amt)}`,`${esc(accName(last.from))} → ${esc(accName(last.to))} · 兩則通知已合併成一筆轉帳`,last.id,{first:true});
+  else if(nOk===1&&last.type==='tr')toast(`${esc(D.petName||'夥伴')} · 自動記帳`,`${last.name==='繳卡費'?'繳卡費':'轉帳'} $${fmt(last.amt)}`,`${esc(accName(last.from))} → ${esc(accName(last.to))} · 不算收入或支出${!last.from||!last.to?'，點一下選帳戶':''}`,last.id,{first:true});
+  else if(nOk===1)toast(`${esc(D.petName||'夥伴')} · 自動記帳`,`${esc(accOf(last.src).name)} ${last.type==='in'?'入帳':'付款'} $${fmt(last.amt)}`,last.maybeDup?`${esc(last.name)} · 可能和另一筆重複，點一下確認`:`${esc(last.name)} · 已自動記入「${last.cat}」，點一下修改`,last.id,{first:true});
+  else toast(`${esc(D.petName||'夥伴')} · 自動記帳`,`幫你記了 ${nOk} 筆`,nDup?`其中 ${nDup} 筆可能重複，到「明細」確認`:'點「明細」可以檢查、修改分類',null,{first:true});
   held.forEach(j=>tqAdd(j));showNextToast();
-  return arr.length;
+  return nOk;
 }
 window.__onNative=()=>{pullAuto();if(typeof syncSteps==='function'&&syncSteps()&&!U.sheet&&!fxOn)render();};
 /* OPENPOINT 這類通知比付款通知晚到時，Android 把店名放在 pullPatches：{"<nid>":{"merchant":"7-ELEVEN"}}
@@ -337,7 +436,9 @@ window.__onNative=()=>{pullAuto();if(typeof syncSteps==='function'&&syncSteps()&
 function applyPatches(){
   let p={};try{p=JSON.parse(nat('pullPatches')||'{}')||{};}catch(e){}
   let n=0;
-  for(const nid in p){const v=p[nid],m=v&&typeof v.merchant==='string'?v.merchant.trim():'';if(!m)continue;
+  for(const nid in p){const v=p[nid];
+    if(v&&(v.from||v.to||v.paired)){const t=D.txs.find(x=>x.nid===String(nid));if(t&&t.xf){patchXfer(t,v);n++;}continue;}   /* 6-5：轉帳的 patch */
+    const m=v&&typeof v.merchant==='string'?v.merchant.trim():'';if(!m)continue;
     const t=D.txs.find(x=>x.nid===String(nid));if(!t||t.name!==accOf(t.src).name)continue;
     t.name=m.slice(0,30);n++;}
   return n;
@@ -386,8 +487,33 @@ const carrierOk=s=>/^\/[0-9A-Z.+\-]{7}$/.test(s);
 const accOf=id=>D.accs.find(a=>a.id===id)||{name:'已刪除帳戶',g:'?'};
 const gOf=t=>((t.type==='in'?IN:OUT).find(c=>c.k===t.cat)||{g:'其'}).g;
 const monthTx=ym=>D.txs.filter(t=>ymOf(t.date)===ym);
+/* ========== 帳戶餘額與轉帳 ==========
+   交易類型：in 收入／out 支出／tr 轉帳（from → to，自己帳戶之間，不算收支）／adj 餘額校正（src 帳戶，amt 有正負，不算收支）。
+   轉帳的 src 也存成 from，讓舊程式（顯示帳戶名稱等）不會拿到 undefined；算餘額一律看 type。
+   收支統計、預算、成就、連續天數、金幣經驗只看 isRec（in／out）。 */
+const isRec=t=>t.type==='in'||t.type==='out';
+const ACC_KIND={bank:'銀行帳戶',card:'信用卡',cash:'現金',pay:'電子支付／票證',other:'其他'};
+/* 帳戶類型：使用者選過就用 a.kind；舊資料沒有 → 依現有欄位推斷（不寫回，資料保持原樣） */
+function accKind(a){if(a.kind&&ACC_KIND[a.kind])return a.kind;const t=(a.sub||'')+' '+(a.name||'');
+  if(a.last4||a.id==='card'||/信用卡/.test(t))return 'card';if(a.id==='cash'||/現金/.test(t))return 'cash';
+  if(a.id==='bank'||/銀行|bank/i.test(t))return 'bank';if(a.pay||/行動支付|電子票證|Pay|悠遊|一卡通/i.test(t))return 'pay';return 'other';}
+/* 交易建立時間（毫秒）：新紀錄有 cts；舊紀錄從 uid（Date.now 的 36 進位開頭 8 碼）推回來，推不出來＝0 */
+const txTs=t=>t.cts||(n=>n>1.4e12&&n<4e12?n:0)(parseInt(String(t.id).slice(0,8),36));
+/* 期初：a.open={amt,date,at}。amt 是「資產角度」的餘額（信用卡＝負的應繳金額）；
+   只算期初日期之後的交易；同一天的交易，只算設定期初之後才記的（at＝設定當下；設定過去的日期時 at＝那天結束） */
+function inOpen(a,t){const o=a.open;return !!o&&(t.date>o.date||(t.date===o.date&&txTs(t)>(o.at||0)));}
+function accDelta(a,t){
+  if(t.type==='tr')return (t.to===a.id?t.amt:0)-(t.from===a.id?t.amt:0);
+  if(t.src!==a.id)return 0;
+  return t.type==='in'||t.type==='adj'?t.amt:t.type==='out'?-t.amt:0;}
+function accBal(a){if(!a||!a.open)return null;let b=+a.open.amt||0;for(const t of D.txs)if(inOpen(a,t))b+=accDelta(a,t);return Math.round(b*100)/100;}
+const accTxs=a=>D.txs.filter(t=>t.src===a.id||t.from===a.id||t.to===a.id);
+/* 顯示：信用卡是負債（應繳＝−餘額），其他是資產 */
+function balText(a){const b=accBal(a);if(b===null)return '';
+  if(accKind(a)==='card')return b<=0?`應繳 $${fmt(-b)}`:`溢繳 $${fmt(b)}`;
+  return `${b<0?'−':''}$${fmt(Math.abs(b))}`;}
 function streak(){
-  const days=new Set(D.txs.filter(t=>!t.fixed).map(t=>t.ca||t.date));   /* 看實際記下的日期；舊帳目沒有 ca 就用 date */
+  const days=new Set(D.txs.filter(t=>isRec(t)&&!t.fixed).map(t=>t.ca||t.date));   /* 轉帳、校正不算記帳天數 */   /* 看實際記下的日期；舊帳目沒有 ca 就用 date */
   const d=new Date();if(!days.has(ymd(d)))d.setDate(d.getDate()-1);
   let n=0;while(days.has(ymd(d))){n++;d.setDate(d.getDate()-1);}
   return n;
@@ -402,12 +528,23 @@ function nextFixed(){
 
 /* ========== 畫面 ========== */
 function txRow(t){
+  if(t.type==='tr'||t.type==='adj')return trRow(t);
   const a=accOf(t.src),isIn=t.type==='in';
   return `<div class="item c" data-act="edit" data-id="${esc(t.id)}">
   <span class="glyph" style="background:${isIn?'var(--color-accent-100)':'var(--color-accent-2-100)'};color:${isIn?'var(--color-accent-800)':'var(--color-accent-2-800)'}">${gOf(t)}</span>
   <div class="col" style="flex:1;min-width:0"><span style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.name)}</span><span class="muted" style="font-size:11px">${esc(a.name)} · ${md(t.date)}${t.fixed?'':' '+t.t}</span></div>
   ${t.maybeDup?'<span class="tag dup">⚠ 可能重複</span>':t.fixed?'<span class="tag">固定</span>':t.auto?'<span class="tag">自動</span>':''}
   <span style="font-size:15px;font-weight:600;color:${isIn?'var(--color-accent-700)':'var(--color-text)'}">${isIn?'+$':'−$'}${fmt(t.amt)}</span></div>`;
+}
+/* 轉帳：「A 銀行 → B 銀行 $5,000」，金額不帶正負號（不是收支）；校正：「帳戶 餘額校正 ±$x」 */
+function trRow(t){
+  const tr=t.type==='tr',title=tr?`${esc(accName(t.from))} → ${esc(accName(t.to))}`:`${esc(accOf(t.src).name)} 餘額校正`;
+  const note=tr&&t.name&&t.name!=='轉帳'?esc(t.name)+' · ':'';
+  return `<div class="item c" data-act="edit" data-id="${esc(t.id)}">
+  <span class="glyph" style="background:var(--color-neutral-200);color:var(--color-neutral-800)">${tr?'轉':'校'}</span>
+  <div class="col" style="flex:1;min-width:0"><span style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${title}</span><span class="muted" style="font-size:11px">${note}${md(t.date)} ${t.t||''}</span></div>
+  ${t.maybeDup?'<span class="tag dup">⚠ 可能重複</span>':tr&&(!t.from||!t.to)?'<span class="tag dup">⚠ 選帳戶</span>':`<span class="tag">${tr?(t.merged?'已合併':t.auto?'自動轉帳':'轉帳'):'校正'}</span>`}
+  <span style="font-size:15px;font-weight:600;color:var(--color-neutral-800)">${tr?'':t.amt<0?'−':'+'}$${fmt(Math.abs(t.amt))}</span></div>`;
 }
 /* ---- 可能重複 ---- */
 const dupList=()=>D.txs.filter(t=>t.maybeDup);
@@ -475,16 +612,16 @@ function petGrid(){
 function vHome(){
   const ym=curYM(),mt=monthTx(ym),outs=mt.filter(t=>t.type==='out'),ins=mt.filter(t=>t.type==='in');
   const spent=outs.reduce((a,t)=>a+t.amt,0),income=ins.reduce((a,t)=>a+t.amt,0);
-  const remain=Math.max(0,D.budget-spent),pct=D.budget?Math.min(100,spent/D.budget*100):0;
-  const fixedSum=D.fixed.filter(f=>(f.type||'out')==='out').reduce((a,f)=>a+f.amt,0);
+  const bd=budOf(ym),over=bd.remain<0,remain=Math.max(0,bd.remain),pct=bd.avail>0?Math.min(100,bd.spent/bd.avail*100):(bd.spent>0||bd.avail<0?100:0);
+  const fixedSum=bd.res;   /* 本月固定支出（含還沒扣款的預留），和「可花」算式同一個數字 */
   const nf=nextFixed(),name=esc(D.petName||'夥伴'),st=streak(),lv=level(),am=activeMon(),xpLeft=am?xpNeed(am.lv)-am.xp:5;
-  const todayN=D.txs.filter(t=>t.date===today()&&!t.fixed).length;
+  const todayN=D.txs.filter(t=>t.date===today()&&isRec(t)&&!t.fixed).length;
   const left=daysIn(ym)-new Date().getDate()+1;
   const lines=[
     isPlant()?`今天澆了 ${todayN} 次水，${todayN>3?'葉子亮晶晶～':'還想再喝一點'}`:`今天記了 ${todayN} 筆，${todayN>3?'肚子飽飽的～':'肚子還有空位喔'}`,
     `再 ${xpLeft} 點經驗我就升到 Lv.${lv+1}！`,
     nf?`${esc(nf.name)} ${md(nf.date)} 要扣 $${fmt(nf.amt)}，我幫你記著`:(D.fixed.length?'這個月的固定支出都扣完了':'房租、訂閱可以設成固定支出，我每月自動記'),
-    spent>D.budget?`這個月超支 $${fmt(spent-D.budget)} 了，我們省一點吧`:`這個月還可以花 $${fmt(remain)}，平均每天 $${fmtInt(remain/left)}`
+    over?`這個月超支 $${fmt(-bd.remain)} 了，我們省一點吧`:`這個月還可以花 $${fmt(remain)}，平均每天 $${fmtInt(remain/left)}`
   ];
   const petLine=U.happy?(isPlant()?`謝謝澆水！${name}又長高一點了`:`好吃！${name}記住這筆了`):lines[U.line%lines.length];
   const d=new Date(),recent=sortTx(D.txs).slice(0,5),hasMon=!!(D.mons&&D.mons.length),evoReady=hasMon&&pendEvo().length>0;
@@ -501,8 +638,9 @@ function vHome(){
     <div class="col c" data-act="sub" data-k="fixed" style="min-width:0"><span class="muted" style="font-size:12px">固定支出 ›</span><span style="font-size:19px;font-weight:600">$${fmt(fixedSum)}</span>${fixedHint?`<span style="font-size:12px;color:var(--color-accent-800);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${fixedHint}</span>`:''}</div>
   </div>
   <div style="margin:12px 16px 0;padding:8px 16px;border-radius:18px;background:var(--color-accent-2-100);display:flex;flex-direction:column;gap:5px">
-    <div style="display:flex;justify-content:space-between;font-size:14px;color:var(--color-accent-2-800)"><span>預算肚肚 · 已用 ${Math.round(pct)}%</span><span style="font-weight:600">${spent>D.budget?'⚠ 超支 $'+fmt(spent-D.budget):'還剩 $'+fmt(remain)}</span></div>
-    <div style="height:10px;border-radius:5px;background:var(--color-bg);overflow:hidden"><div style="height:100%;width:${pct}%;border-radius:5px;background:${spent>D.budget?'var(--color-accent-2-700)':'var(--color-accent-2-500)'}"></div></div></div>
+    <div style="display:flex;justify-content:space-between;font-size:14px;color:var(--color-accent-2-800)"><span>預算肚肚 · 已用 ${Math.round(pct)}%</span><span style="font-weight:600">${over?'⚠ 超支 $'+fmt(-bd.remain):'還剩 $'+fmt(remain)}</span></div>
+    <div style="height:10px;border-radius:5px;background:var(--color-bg);overflow:hidden"><div style="height:100%;width:${pct}%;border-radius:5px;background:${over?'var(--color-accent-2-700)':'var(--color-accent-2-500)'}"></div></div>
+    ${bd.res?`<span class="c" data-act="sub" data-k="budget" style="font-size:12px;color:var(--color-accent-2-800)">預算 $${fmt(bd.budget)} − 固定 $${fmt(bd.res)} ＝ 可花 <b>${bd.avail<0?'−':''}$${fmt(Math.abs(bd.avail))}</b>${bd.avail<=0?' · 固定支出已超過預算':''}</span>`:''}</div>
   ${hasMon?`<div style="margin:12px 16px 0;padding:12px 14px 14px;border-radius:28px;background:var(--color-accent-2-100);display:flex;flex-direction:column;gap:8px">
     <div class="c" data-act="sub" data-k="pet" style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--color-accent-2-800);min-height:32px;position:relative"><span><b>${name}</b> · Lv.${lv}${evoReady?' · <b>可以進化了！</b>':''}</span><span style="display:flex;align-items:center;gap:6px;padding-right:${evoReady?14:0}px">升級 <span style="width:52px;height:6px;border-radius:3px;background:var(--color-bg);overflow:hidden;display:inline-block"><span style="display:block;height:100%;width:${am?am.xp/xpNeed(am.lv)*100:0}%;background:var(--color-accent-2-500)"></span></span> ›</span>${evoReady?'<i class="dot" style="top:12px;right:0"></i>':''}</div>
     <div style="position:relative">
@@ -631,6 +769,7 @@ function vFixed(){
 
 function vBudget(){
   const ym=curYM(),outs=monthTx(ym).filter(t=>t.type==='out'),by={};outs.forEach(t=>by[t.cat]=(by[t.cat]||0)+t.amt);
+  const bd=budOf(ym),pend=bd.catPend;   /* 分類：還沒扣款的固定支出也先算進該分類（和總預算一樣月初預留） */
   const sum=Object.values(D.catBud).reduce((a,b)=>a+b,0),mx=Math.max(15000,Math.ceil(D.budget/1000)*1000);
   return `<div class="scroll"><div class="page" style="gap:16px">
   <span class="c back" data-act="back">‹ 我的</span><span class="h1">預算設定</span>
@@ -639,17 +778,68 @@ function vBudget(){
     <div class="col" style="flex:1;align-items:center"><span style="font-size:12px;color:var(--color-accent-2-800)">每月總預算</span><span style="font-size:32px;font-weight:600;color:var(--color-accent-2-900)">$${fmt(D.budget)}</span><span id="catSum" style="font-size:12px;color:var(--color-accent-2-800)">分類加總 $${fmt(sum)}</span></div>
     <button data-act="bud" data-k="1000" style="width:44px;height:44px;border-radius:50%;border:0;background:var(--color-bg);font-size:22px;color:var(--color-accent-2-800)">+</button>
   </div>
+  <div class="c" data-act="sub" data-k="fixed" style="padding:12px 16px;border-radius:18px;background:var(--color-surface);display:flex;flex-direction:column;gap:6px;font-size:14px">
+    <div style="display:flex;justify-content:space-between"><span>每月預算</span><span>$${fmt(bd.budget)}</span></div>
+    <div style="display:flex;justify-content:space-between"><span>− 本月固定支出 <span class="muted" style="font-size:12px">（含還沒扣款的）›</span></span><span>$${fmt(bd.res)}</span></div>
+    <div style="display:flex;justify-content:space-between;font-weight:600;border-top:1px solid var(--color-neutral-200);padding-top:6px"><span>＝ 可花</span><span style="color:${bd.avail<0?'var(--color-accent-2-700)':'inherit'}">${bd.avail<0?'−':''}$${fmt(Math.abs(bd.avail))}</span></div>
+    <span class="muted" style="font-size:12px;line-height:1.5">首頁的「還剩」和進度條＝可花 − 固定支出以外的花費。固定收入不會加回。</span>
+  </div>
   <button class="btn soft" data-act="budAuto" style="font-size:14px;padding:10px">依總預算自動分配各分類</button>
-  ${OUT.map(c=>{const sp=by[c.k]||0,b=D.catBud[c.k]||0;return `<div class="col" style="gap:4px"><div style="display:flex;justify-content:space-between;font-size:14px"><span>${c.k}</span><span>${sp>b?`<span style="font-size:12px;font-weight:600;color:var(--color-accent-2-800)">⚠ 超支 $${fmt(sp-b)} · </span>`:''}<span style="color:${sp>b?'var(--color-accent-2-700)':'var(--color-neutral-700)'}">$${fmt(sp)}</span> / <b id="cb-${c.k}">$${fmt(b)}</b></span></div><input type="range" min="0" max="${mx}" step="500" value="${b}" data-in="catBud" data-k="${c.k}"></div>`;}).join('')}
+  ${OUT.map(c=>{const pd=pend[c.k]||0,sp=(by[c.k]||0)+pd,b=D.catBud[c.k]||0;return `<div class="col" style="gap:4px"><div style="display:flex;justify-content:space-between;font-size:14px"><span>${c.k}${pd?` <span class="muted" style="font-size:11px">含未扣固定 $${fmt(pd)}</span>`:''}</span><span>${sp>b?`<span style="font-size:12px;font-weight:600;color:var(--color-accent-2-800)">⚠ 超支 $${fmt(sp-b)} · </span>`:''}<span style="color:${sp>b?'var(--color-accent-2-700)':'var(--color-neutral-700)'}">$${fmt(sp)}</span> / <b id="cb-${c.k}">$${fmt(b)}</b></span></div><input type="range" min="0" max="${mx}" step="500" value="${b}" data-in="catBud" data-k="${c.k}"></div>`;}).join('')}
   </div></div>`;
 }
 
+/* 帳戶頁上方：資產合計／信用卡應繳合計（只算有設定期初的帳戶） */
+function accSummary(){
+  const set=D.accs.filter(a=>a.open);if(!set.length)return '';
+  const asset=set.filter(a=>accKind(a)!=='card').reduce((s,a)=>s+accBal(a),0),owe=set.filter(a=>accKind(a)==='card').reduce((s,a)=>s-accBal(a),0);
+  return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 16px;border-radius:18px;background:var(--color-accent-100)">
+    <div class="col"><span style="font-size:12px;color:var(--color-accent-800)">帳戶餘額合計</span><span style="font-size:19px;font-weight:600">${asset<0?'−':''}$${fmt(Math.abs(asset))}</span></div>
+    <div class="col"><span style="font-size:12px;color:var(--color-accent-800)">信用卡應繳合計</span><span style="font-size:19px;font-weight:600">$${fmt(owe)}</span></div>
+    <span class="muted" style="grid-column:1 / span 2;font-size:11px">只算已設定期初餘額的帳戶。信用卡的「應繳」是負債，不加進餘額。</span></div>`;
+}
+/* 帳戶詳細（借用記帳的 #sheet）：類型、期初餘額、目前餘額、手動校正、最近紀錄 */
+function openAcc(id){const a=D.accs.find(x=>x.id===id);if(!a)return;const card=accKind(a)==='card';
+  U.acc={id,amt:a.open?String(card?-a.open.amt:a.open.amt):'',date:a.open?a.open.date:today(),fix:''};
+  U.buy=null;U.sheet=true;renderSheet();$('#sheet').classList.add('on');$('#backdrop').classList.add('on');hideToast();}
+function renderAcc(){
+  const a=D.accs.find(x=>x.id===U.acc.id);if(!a){closeSheet();return;}
+  const k=accKind(a),card=k==='card',bt=balText(a),A=U.acc;
+  const rec=sortTx(accTxs(a)).slice(0,8);
+  const line=t=>{const dl=accDelta(a,t),inn=a.open&&inOpen(a,t);
+    const name=t.type==='tr'?`${esc(accOf(t.from).name)} → ${esc(accOf(t.to).name)}`:t.type==='adj'?'餘額校正':esc(t.name);
+    return `<div class="row" style="font-size:13px;gap:8px;min-height:36px"><span class="muted" style="width:38px;flex:none">${md(t.date)}</span><span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${name}${a.open&&!inn?' <span class="muted" style="font-size:11px">（期初前）</span>':''}</span><span style="font-weight:600">${dl<0?'−':dl>0?'+':''}$${fmt(Math.abs(dl))}</span>${t.type==='adj'?`<span class="c" data-act="adjDel" data-id="${esc(t.id)}" style="color:var(--color-accent-2-700);font-size:12px;min-height:36px;display:inline-flex;align-items:center;padding:0 4px">刪除</span>`:''}</div>`;};
+  $('#sheet').innerHTML=`<span style="align-self:center;width:40px;height:5px;border-radius:3px;background:var(--color-neutral-300)"></span>
+  <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:18px;font-weight:600">${esc(a.name)}</span><span class="c back" data-act="closeSheet">關閉</span></div>
+  <div class="hscroll">${Object.keys(ACC_KIND).map(x=>`<span class="c chip ${k===x?'on':''}" data-act="accKindSet" data-k="${x}" style="font-size:12px;padding:6px 12px">${ACC_KIND[x]}</span>`).join('')}</div>
+  <div class="col" style="padding:14px 16px;border-radius:18px;background:var(--color-surface);gap:2px">
+    <span class="muted" style="font-size:12px">${card?'目前應繳金額（負債）':'目前餘額'}</span>
+    <span style="font-size:28px;font-weight:600">${bt?(card?bt.replace(/^應繳 /,''):bt):'還沒設定'}</span>
+    ${a.open?`<span class="muted" style="font-size:11px;line-height:1.5">期初 ${md(a.open.date)} ${card?'應繳':''} $${fmt(Math.abs(a.open.amt))}，加上之後的${card?'刷卡、繳款':'收支、轉帳'}算出來的。</span>`:`<span class="muted" style="font-size:12px;line-height:1.5">輸入${card?'目前的應繳金額':'銀行 App 上看到的餘額'}，之後的${card?'刷卡和繳卡費':'收支和轉帳'}會自動加減。</span>`}
+  </div>
+  <div class="col" style="gap:6px"><span style="font-size:14px;font-weight:600">${card?'期初應繳金額':'期初餘額'}</span>
+    <div class="row" style="gap:8px"><input class="inp" data-in="acc.amt" inputmode="decimal" placeholder="${card?'例如 12000':'例如 50000'}" value="${esc(A.amt)}" style="flex:1">
+    <input type="date" data-in="acc.date" value="${A.date}" max="${today()}" style="min-height:44px;border:1px solid var(--color-divider);border-radius:10px;padding:6px 8px;background:var(--color-surface);flex:none"></div>
+    <span class="muted" style="font-size:11px;line-height:1.5">這一天已經記的紀錄算在期初裡，只會加減之後記的。</span>
+    <div class="row" style="gap:8px"><button class="btn" data-act="accOpenSave" style="flex:1;padding:10px;font-size:15px">${a.open?'更新期初':'儲存期初'}</button>${a.open?'<button class="btn soft" data-act="accOpenClr" style="flex:none;width:auto;padding:10px 14px;font-size:14px">不追蹤餘額</button>':''}</div>
+  </div>
+  ${k==='bank'||k==='card'?`<div class="col" style="gap:6px"><span style="font-size:14px;font-weight:600">自動記帳對應</span>
+    <div class="row" style="gap:8px"><input class="inp" data-in="accBank" data-id="${a.id}" placeholder="銀行，例如 台新" value="${esc(a.bank||'')}" maxlength="10" style="flex:1"><input class="inp" data-in="accL4" data-id="${a.id}" inputmode="numeric" placeholder="末四碼" value="${esc(a.last4||'')}" maxlength="4" style="width:96px;flex:none"></div>
+    <span class="muted" style="font-size:11px;line-height:1.5">通知裡的銀行和帳號（卡號）末四碼對到這個帳戶時，轉帳、扣繳卡費會記到這裡。</span></div>`:''}
+  ${a.open?`<div class="col" style="gap:6px"><span style="font-size:14px;font-weight:600">和${card?'帳單':'銀行'}對不上？手動校正</span>
+    <div class="row" style="gap:8px"><input class="inp" data-in="acc.fix" inputmode="decimal" placeholder="${card?'實際應繳金額':'實際餘額'}" value="${esc(A.fix)}" style="flex:1"><button class="btn soft" data-act="accFix" style="flex:none;width:auto;padding:10px 16px;font-size:15px">校正</button></div>
+    <span class="muted" style="font-size:11px;line-height:1.5">會另外記一筆「餘額校正」補上差額，不算收入或支出，不影響預算和報表。</span></div>`:''}
+  ${rec.length?`<div class="col" style="gap:2px"><span style="font-size:14px;font-weight:600">最近紀錄</span>${rec.map(line).join('')}</div>`:''}`;
+}
+const numIn=v=>{const n=parseFloat(String(v).replace(/,/g,''));return isFinite(n)?Math.round(n*100)/100:NaN;};
 function vAcc(){
   return `<div class="scroll"><div class="page" style="gap:12px">
   <span class="c back" data-act="back">‹ 我的</span><span class="h1">帳戶與付款方式</span>
-  <span class="muted" style="font-size:13px">關掉的項目不會出現在記帳選單，舊紀錄不受影響。</span>
-  ${D.accs.map(a=>{const n=D.txs.filter(t=>t.src===a.id).length;return `<div class="row c" data-act="accToggle" data-id="${a.id}" style="padding:6px 0"><span class="glyph" style="width:40px;height:40px;font-size:13px;background:var(--color-accent-100);color:var(--color-accent-800)">${esc(a.g)}</span>
-  <div class="col" style="flex:1;min-width:0"><input class="inp" data-in="accName" data-id="${a.id}" value="${esc(a.name)}" maxlength="14" style="padding:6px 8px;border-color:transparent;background:transparent;font-size:15px"><span class="muted" style="font-size:12px;padding-left:8px">${esc(a.sub)} · ${n} 筆${n?'':` · <span class="c" data-act="delAcc" data-id="${a.id}" style="color:var(--color-accent-2-700);display:inline-flex;align-items:center;min-width:44px;min-height:44px;padding:0 8px;margin:-14px 0">刪除</span>`}</span></div>
+  ${accSummary()}
+  <span class="muted" style="font-size:13px;line-height:1.6">關掉的項目不會出現在記帳選單，舊紀錄不受影響。點「設定期初餘額」後，會用之後的收支和轉帳自動算出目前餘額。</span>
+  ${D.accs.map(a=>{const n=accTxs(a).length,bt=balText(a);return `<div class="row" style="padding:6px 0"><span class="glyph" style="width:40px;height:40px;font-size:13px;background:var(--color-accent-100);color:var(--color-accent-800)">${esc(a.g)}</span>
+  <div class="col" style="flex:1;min-width:0"><input class="inp" data-in="accName" data-id="${a.id}" value="${esc(a.name)}" maxlength="14" style="padding:6px 8px;border-color:transparent;background:transparent;font-size:15px"><span class="muted" style="font-size:12px;padding-left:8px">${ACC_KIND[accKind(a)]} · ${n} 筆${n?'':` · <span class="c" data-act="delAcc" data-id="${a.id}" style="color:var(--color-accent-2-700);display:inline-flex;align-items:center;min-width:44px;min-height:44px;padding:0 8px;margin:-14px 0">刪除</span>`}</span>
+  <span class="c balchip ${bt?'':'unset'}" data-act="accOpen" data-id="${a.id}" style="align-self:flex-start;margin:0 0 -6px 0">${bt?(accKind(a)==='card'?'':'餘額 ')+bt+' ›':'設定期初餘額 ›'}</span></div>
   <span class="sw c ${a.on?'on':''}" data-act="accToggle" data-id="${a.id}"></span></div>`;}).join('')}
   <div style="display:flex;gap:8px;margin-top:8px"><input class="inp" data-in="newAcc" placeholder="新增，例如 玉山 Pi 卡" value="${esc(U.newAcc)}" maxlength="14"><button class="btn" data-act="addAcc" style="width:auto;padding:0 18px;font-size:15px;border-radius:12px;white-space:nowrap;flex:none;min-height:44px">新增</button></div>
   </div></div>`;
@@ -692,6 +882,10 @@ function vBackup(){
 
 function vAuto(){
   const on=!!nat('hasNotifAccess');let src=[];try{src=JSON.parse(nat('getSources')||'[]');}catch(e){}
+  if(!Array.isArray(src))src=[];
+  /* 6-1：wallet:true＝支付工具（舊版 APK 沒有這個欄位 → 當成 false，全部放在原本的清單）；prevEnabled:true＝升級時被關掉 */
+  const srcBanks=src.filter(x=>!x.wallet),wal=src.filter(x=>x.wallet),mig=wal.filter(x=>x.prevEnabled===true&&!x.enabled);
+  const srcRow=x=>`<div class="col" style="gap:6px;padding:12px 14px;border-radius:18px;background:var(--color-surface)"><div class="row"><div class="col" style="flex:1;min-width:0"><span style="font-size:15px">${esc(x.label)}</span><span class="muted" style="font-size:11px">${x.count} 則付款通知${x.wallet?(x.enabled?' · 已自己打開，會記帳':x.prevEnabled===true?' · 升級時幫你關閉（原本是開的）':' · 預設不記帳'):x.msg?' · 聊天類 App，預設不自動記':''}</span></div><span class="sw c ${x.enabled?'on':''}" data-act="${x.wallet?'walletToggle':'srcToggle'}" data-k="${esc(x.pkg)}" data-on="${x.enabled?1:0}"></span></div>${x.sample?`<span class="muted" style="font-size:11px;line-height:1.5;background:var(--color-bg);padding:6px 8px;border-radius:8px;word-break:break-all">最近一則：${esc(x.sample)}</span>`:''}</div>`;
   const step=(n,t,s,act,btn)=>`<div class="row" style="align-items:flex-start;padding:12px 14px;border-radius:18px;background:var(--color-surface)"><span class="glyph" style="width:28px;height:28px;font-size:13px;background:var(--color-accent-700);color:var(--color-bg)">${n}</span><div class="col" style="flex:1;gap:6px"><span style="font-size:15px">${t}</span><span class="muted" style="font-size:12px;line-height:1.55">${s}</span>${act?`<button class="btn soft" data-act="${act}" style="font-size:14px;padding:9px;background:var(--color-bg)">${btn}</button>`:''}</div></div>`;
   return `<div class="scroll"><div class="page">
   <span class="c back" data-act="back">‹ 我的</span>
@@ -699,8 +893,12 @@ function vAuto(){
   <div class="row" style="padding:14px 16px;border-radius:18px;background:${on?'var(--color-accent-100)':'var(--color-accent-2-100)'}"><span style="font-size:15px;flex:1;color:${on?'var(--color-accent-900)':'var(--color-accent-2-800)'}">${on?'✓ 通知存取已開啟':'✗ 還沒開啟通知存取'}</span></div>
   ${on?'':step(1,'允許「受限制的設定」','自己安裝的 App，Android 會先擋住通知存取。按下方按鈕 → 右上角「⋮」→「允許受限制的設定」。（看不到這個選項就直接做第 2 步）','openAppInfo','開啟應用程式資訊')+step(2,'開啟通知存取','在清單中找到「記帳小夥伴」並開啟，回到這裡就完成了。','openNotif','開啟通知存取設定')}
   ${step(on?1:3,'不要讓手機把它關掉','到電池設定把「記帳小夥伴」設為「不限制」，背景才能一直收到通知。','openBattery','開啟電池最佳化設定')}
-  <span style="font-size:16px;font-weight:600;margin-top:6px">偵測到的付款 App</span>
-  ${src.length?src.map(x=>`<div class="col" style="gap:6px;padding:12px 14px;border-radius:18px;background:var(--color-surface)"><div class="row"><div class="col" style="flex:1;min-width:0"><span style="font-size:15px">${esc(x.label)}</span><span class="muted" style="font-size:11px">${x.count} 則付款通知${x.msg?' · 聊天類 App，預設不自動記':''}</span></div><span class="sw c ${x.enabled?'on':''}" data-act="srcToggle" data-k="${esc(x.pkg)}" data-on="${x.enabled?1:0}"></span></div>${x.sample?`<span class="muted" style="font-size:11px;line-height:1.5;background:var(--color-bg);padding:6px 8px;border-radius:8px;word-break:break-all">最近一則：${esc(x.sample)}</span>`:''}</div>`).join(''):`<span class="muted" style="font-size:13px;line-height:1.6">還沒偵測到。開啟通知存取後，下次刷卡或行動支付跳通知，這裡就會出現該 App。</span>`}
+  <span style="font-size:16px;font-weight:600;margin-top:6px">${wal.length?'銀行、信用卡與其他 App':'偵測到的付款 App'}</span>
+  ${src.length?srcBanks.map(srcRow).join(''):`<span class="muted" style="font-size:13px;line-height:1.6">還沒偵測到。開啟通知存取後，下次刷卡或銀行 App 跳通知，這裡就會出現該 App。</span>`}
+  ${wal.length?`<span style="font-size:16px;font-weight:600;margin-top:6px">支付工具</span>
+  <span class="muted" style="font-size:12px;line-height:1.6">支付工具的通知預設不記帳。用 LINE Pay、街口等付款時，錢會從你的銀行或信用卡扣，我們用銀行和信用卡的通知記帳，避免重複。</span>
+  ${mig.length&&!D.walletNote?`<div class="col" style="gap:8px;padding:12px 14px;border-radius:18px;background:var(--color-accent-2-100);color:var(--color-accent-2-800)"><span style="font-size:13px;line-height:1.6">為了避免重複記帳，已經幫你關閉 ${mig.length} 個支付工具的自動記帳：${mig.map(x=>esc(x.label)).join('、')}。需要的話可以自己打開。</span><div class="row" style="gap:8px"><span class="c chip pri" data-act="walletNoteOk">知道了</span><span class="c chip" data-act="walletRestore">全部恢復</span></div></div>`:''}
+  ${wal.map(srcRow).join('')}`:''}
   <p class="muted" style="margin:0;font-size:12px;line-height:1.7">・只讀含有「消費、刷卡、付款、扣款、入帳」等字樣和金額的通知，其他通知不會保存。<br>・驗證碼（OTP）簡訊會自動略過，不會重複記。<br>・銀行 App 要在它自己的設定裡開啟「消費通知／推播」。<br>・自動記的帳會標「自動」，分類猜錯點一下就能改。</p>
   </div></div>`;
 }
@@ -723,9 +921,11 @@ function render(){
 
 /* ========== 記一筆 sheet ========== */
 function openSheet(id){
-  if(id){const t=D.txs.find(x=>String(x.id)===String(id));if(!t)return;U.editId=t.id;U.draft={type:t.type,amt:String(t.amt),cat:t.cat,src:t.src,note:t.name,date:t.date};}
+  if(id){const t=D.txs.find(x=>String(x.id)===String(id));if(!t)return;
+    if(t.type==='adj')return openAcc(t.src);   /* 校正紀錄：到帳戶詳細裡看、刪除 */
+    U.editId=t.id;U.draft={type:t.type,amt:String(t.amt),cat:t.cat,src:t.src,note:t.type==='tr'&&t.name==='轉帳'?'':t.name,date:t.date,from:t.from,to:t.to};}
   else{U.editId=null;const on=D.accs.filter(a=>a.on);U.draft={type:'out',amt:'',cat:'飲食',src:(on.find(a=>a.id===U.lastSrc)||on[0]||{}).id,note:'',date:today()};}
-  U.buy=null;U.sheet=true;renderSheet();
+  U.buy=null;U.acc=null;U.sheet=true;renderSheet();
   $('#sheet').classList.add('on');$('#backdrop').classList.add('on');hideToast();
 }
 /* 刪除／合併一筆時收回它拿到的金幣：只收回「今天記下的」，不扣經驗、不扣到負數（R1） */
@@ -738,39 +938,70 @@ function reclaimRw(o){
     if(o.rb&&D.lastCoinDay===today())D.lastCoinDay=null;   /* 刪掉拿到第一筆加給的那筆 → 下一筆可以再拿 */
   }
 }
-function closeSheet(){U.sheet=false;U.buy=null;$('#sheet').classList.remove('on');$('#backdrop').classList.remove('on');showNextToast();}
+function closeSheet(){U.sheet=false;U.buy=null;U.acc=null;$('#sheet').classList.remove('on');$('#backdrop').classList.remove('on');showNextToast();}
 function renderSheet(){
   if(U.buy)return renderBuy();
-  const d=U.draft,isIn=d.type==='in',ed=U.editId&&D.txs.find(t=>t.id===U.editId);
+  if(U.acc)return renderAcc();
+  const d=U.draft,isIn=d.type==='in',isTr=d.type==='tr',ed=U.editId&&D.txs.find(t=>t.id===U.editId);
   const srcs=D.accs.filter(a=>a.on||a.id===d.src);
   $('#sheet').innerHTML=`<span style="align-self:center;width:40px;height:5px;border-radius:3px;background:var(--color-neutral-300)"></span>
   <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:18px;font-weight:600">${U.editId?'修改這筆':'記一筆'}</span><span style="display:flex;gap:18px;align-items:center">${U.editId?'<span class="c back sdel" data-act="dDel">刪除</span>':''}<span class="c back" data-act="closeSheet">取消</span></span></div>
   ${ed&&ed.maybeDup?dupCard(ed):''}
-  ${ed&&ed.auto?`<span style="font-size:12px;padding:8px 12px;border-radius:12px;background:var(--color-accent-100);color:var(--color-accent-800)">由 ${esc(accOf(ed.src).name)} 於 ${md(ed.date)} ${ed.t} 自動記帳</span>`:''}
+  ${ed&&ed.auto&&ed.type!=='tr'?`<span style="font-size:12px;padding:8px 12px;border-radius:12px;background:var(--color-accent-100);color:var(--color-accent-800)">由 ${esc(accOf(ed.src).name)} 於 ${md(ed.date)} ${ed.t} 自動記帳</span>`:''}
+  ${ed&&ed.type==='tr'&&ed.auto?`<span style="font-size:12px;line-height:1.5;padding:8px 12px;border-radius:12px;background:${!ed.from||!ed.to?'var(--color-accent-2-100)':'var(--color-accent-100)'};color:${!ed.from||!ed.to?'var(--color-accent-2-800)':'var(--color-accent-800)'}">${!ed.from||!ed.to?'通知裡看不出是哪個帳戶，請在下面選「從」「到」再儲存。':ed.merged?'銀行的轉出和轉入通知已合併成這一筆轉帳。':ed.paired?'銀行扣款與卡片入帳都已確認。':'自動記帳辨識成轉帳，不算收入或支出。'}${ed.merged?' <span class="c" data-act="unmerge" style="font-weight:600;text-decoration:underline;display:inline-flex;min-height:32px;align-items:center">復原成兩筆</span>':''}</span>`:''}
   ${ed&&ed.fixed?`<span style="font-size:12px;padding:8px 12px;border-radius:12px;background:var(--color-accent-100);color:var(--color-accent-800)">這是每月固定收支自動記的一筆，這裡只改這一次</span>`:''}
-  <div class="seg"><span class="c ${!isIn?'on':''}" data-act="dType" data-k="out">支出</span><span class="c ${isIn?'on':''}" data-act="dType" data-k="in">收入</span></div>
-  <div style="display:flex;align-items:baseline;gap:6px;padding:0 4px"><span style="font-size:22px;color:var(--color-neutral-700)">${isIn?'+':'−'}$</span><span id="dAmt" style="font-size:${(d.amt||'').length>6?34:44}px;font-weight:600;line-height:1.05;color:${d.amt?(isIn?'var(--color-accent-700)':'var(--color-text)'):'var(--color-neutral-400)'}">${esc(amtShow(d.amt))}</span>
+  <div class="seg"><span class="c ${d.type==='out'?'on':''}" data-act="dType" data-k="out">支出</span><span class="c ${isIn?'on':''}" data-act="dType" data-k="in">收入</span><span class="c ${isTr?'on':''}" data-act="dType" data-k="tr">轉帳</span></div>
+  <div style="display:flex;align-items:baseline;gap:6px;padding:0 4px"><span style="font-size:22px;color:var(--color-neutral-700)">${isTr?'':isIn?'+':'−'}$</span><span id="dAmt" style="font-size:${(d.amt||'').length>6?34:44}px;font-weight:600;line-height:1.05;color:${d.amt?(isIn?'var(--color-accent-700)':'var(--color-text)'):'var(--color-neutral-400)'}">${esc(amtShow(d.amt))}</span>
     <input type="date" data-in="d.date" value="${d.date}" max="${today()}" style="min-height:44px;margin-left:auto;border:1px solid var(--color-divider);border-radius:10px;padding:6px 8px;background:var(--color-surface)"></div>
-  <div class="cats">${(isIn?IN:OUT).map(c=>`<span class="c ${d.cat===c.k?'on':''}" data-act="dCat" data-k="${c.k}">${c.k}</span>`).join('')}</div>
-  <div class="hscroll">${srcs.map(a=>`<span class="c chip ${d.src===a.id?'on':''}" data-act="dSrc" data-k="${a.id}" style="font-size:12px;padding:6px 12px">${esc(a.name)}</span>`).join('')}</div>
-  <input class="inp" data-in="d.note" placeholder="備註，例如 午餐便當" value="${esc(d.note)}" maxlength="30" style="background:var(--color-surface)">
+  ${isTr?trPick(d):`<div class="cats">${(isIn?IN:OUT).map(c=>`<span class="c ${d.cat===c.k?'on':''}" data-act="dCat" data-k="${c.k}">${c.k}</span>`).join('')}</div>
+  <div class="hscroll">${srcs.map(a=>`<span class="c chip ${d.src===a.id?'on':''}" data-act="dSrc" data-k="${a.id}" style="font-size:12px;padding:6px 12px">${esc(a.name)}</span>`).join('')}</div>`}
+  <input class="inp" data-in="d.note" placeholder="${isTr?'備註，例如 存錢、繳卡費':'備註，例如 午餐便當'}" value="${esc(d.note)}" maxlength="30" style="background:var(--color-surface)">
   <div class="keys">${['1','2','3','4','5','6','7','8','9','.','0','⌫'].map((k,i)=>`<span class="c" data-act="key" data-k="${k}" style="grid-column:${i%3+1}">${k}</span>`).join('')}
   <span class="c save" id="saveBtn" data-act="save" style="opacity:${parseFloat(d.amt)?1:.45}">儲存</span>
   <span class="c del" data-act="dClr">清除</span></div>`;
-  const on=$('#sheet .chip.on');if(on){const h=on.parentElement;h.scrollLeft=on.offsetLeft-h.offsetLeft-40;}
+  document.querySelectorAll('#sheet .hscroll').forEach(h=>{const on=h.querySelector('.chip.on');if(on)h.scrollLeft=on.offsetLeft-h.offsetLeft-40;});
+}
+/* 轉帳：從哪個帳戶 → 到哪個帳戶（取代分類和付款方式兩列，表單高度差不多） */
+function trPick(d){
+  const accs=D.accs.filter(a=>a.on||a.id===d.from||a.id===d.to);
+  const row=(lab,k)=>`<div class="trRow"><b>${lab}</b><div class="hscroll" style="flex:1">${accs.map(a=>`<span class="c chip ${d[k]===a.id?'on':''}" data-act="dTr" data-f="${k}" data-k="${a.id}" style="font-size:12px;padding:6px 12px">${esc(a.name)}</span>`).join('')}</div></div>`;
+  return `${row('從','from')}${row('到','to')}${d.from&&d.from===d.to?'<span style="font-size:12px;color:var(--color-accent-2-700)">轉出和轉入要選不同的帳戶</span>':'<span class="muted" style="font-size:12px">自己帳戶之間的轉帳，不算收入或支出</span>'}`;
+}
+/* 轉帳預設帳戶：上次用過的 → 銀行帳戶 → 第一個開啟的帳戶；轉入預設和轉出不同 */
+function trDefaults(d){
+  const on=D.accs.filter(a=>a.on),pick=(...c)=>c.find(Boolean);
+  const from=pick(on.find(a=>a.id===U.lastTrFrom),on.find(a=>accKind(a)==='bank'),on[0])||{};
+  const to=pick(on.find(a=>a.id===U.lastTrTo&&a.id!==from.id),on.find(a=>accKind(a)==='bank'&&a.id!==from.id),on.find(a=>a.id!==from.id))||{};
+  d.from=d.from||from.id;d.to=d.to||to.id;
+}
+/* 轉帳：不算收支，所以不給金幣經驗、不算成就、夥伴不吃（feed） */
+function saveTr(d,amt){
+  if(!d.from||!d.to||d.from===d.to){haptic('warn');renderSheet();return;}
+  haptic('confirm');
+  const name=(d.note||'').trim()||'轉帳',date=d.date&&d.date<=today()?d.date:today();
+  if(U.editId){
+    const o=D.txs.find(t=>t.id===U.editId);if(o&&isRec(o))reclaimRw(o);   /* 收支改成轉帳：收回當天拿到的金幣（和刪除同規則） */
+    D.txs=D.txs.map(t=>{if(t.id!==U.editId)return t;const n={...t,type:'tr',amt,from:d.from,to:d.to,src:d.from,name,date,cat:'轉帳',ue:true};delete n.rw;delete n.rb;return n;});   /* BUG-S2-1：已經收回，拿掉 rw／rb，之後刪除或改回收支不會再收一次 */
+    persist();closeSheet();render();return;
+  }
+  const tx={id:uid(),type:'tr',amt,from:d.from,to:d.to,src:d.from,cat:'轉帳',name,date,t:hm(new Date()),ca:today(),cts:Date.now()};
+  D.txs.push(tx);U.lastTrFrom=d.from;U.lastTrTo=d.to;persist();
+  toast('轉帳記好了',`$${fmt(amt)} · ${esc(accOf(d.from).name)} → ${esc(accOf(d.to).name)}`,'不算收入或支出 · 點一下修改',tx.id,{first:true});
+  closeSheet();if(U.ym!==ymOf(date))U.ym=ymOf(date);render();
 }
 /* 輸入中的金額加千分位（保留小數點與尾數 0，U.draft.amt 照舊存原始字串） */
 function amtShow(s){if(!s)return'0';const[i,f]=s.split('.');return Number(i||0).toLocaleString('en-US')+(s.includes('.')?'.'+f:'');}
 function saveTx(){
   const d=U.draft,amt=Math.round(parseFloat(d.amt)*100)/100;if(!amt){haptic('warn');return;}
+  if(d.type==='tr')return saveTr(d,amt);
   haptic('confirm');
   const name=(d.note||'').trim()||d.cat,date=d.date&&d.date<=today()?d.date:today();
   if(U.editId){
     {const o=D.txs.find(t=>t.id===U.editId);if(o&&o.auto&&o.cat!==d.cat&&d.type==='out'&&name&&name!==accOf(o.src).name){D.mcat=D.mcat||{};D.mcat[name]=d.cat;}}
-    D.txs=D.txs.map(t=>t.id===U.editId?{...t,type:d.type,amt,cat:d.cat,src:d.src,name,date}:t);
+    D.txs=D.txs.map(t=>{if(t.id!==U.editId)return t;const n={...t,type:d.type,amt,cat:d.cat,src:d.src,name,date,ue:true};delete n.from;delete n.to;return n;});   /* 轉帳改成收支：拿掉 from／to */
     persist();closeSheet();render();
   }else{
-    const tx={id:uid(),type:d.type,amt,cat:d.cat,src:d.src,name,date,t:hm(new Date()),ca:today()};
+    const tx={id:uid(),type:d.type,amt,cat:d.cat,src:d.src,name,date,t:hm(new Date()),ca:today(),cts:Date.now()};
     D.txs.push(tx);D.xp++;if(d.type==='out')U.lastSrc=d.src;
     U.tqHold=[];const gotC=onRecords([tx]);const held=U.tqHold;U.tqHold=null;persist();
     /* 記帳確認先排進佇列最前面，升級／成就接在後面；關掉表單時才開始播 */
@@ -834,7 +1065,36 @@ const ACT={
   edit(e){openSheet(e.dataset.id);},
   toastTap(){const id=U.toastTx;hideToast();if(id)openSheet(id);},
   closeSheet(){closeSheet();},
-  dType(e){U.draft.type=e.dataset.k;U.draft.cat=e.dataset.k==='in'?'薪水':'飲食';if(e.dataset.k==='in'&&D.accs.find(a=>a.id==='bank'&&a.on))U.draft.src='bank';renderSheet();},
+  dType(e){const k=e.dataset.k;U.draft.type=k;if(k==='tr'){trDefaults(U.draft);renderSheet();return;}
+    U.draft.cat=k==='in'?'薪水':'飲食';
+    if(k==='in'&&D.accs.find(a=>a.id==='bank'&&a.on))U.draft.src='bank';
+    if(!U.draft.src||!D.accs.some(a=>a.id===U.draft.src))U.draft.src=(D.accs.find(a=>a.on)||{}).id;renderSheet();},
+  dTr(e){U.draft[e.dataset.f]=e.dataset.k;renderSheet();},
+  accOpen(e){openAcc(e.dataset.id);},
+  accKindSet(e){const a=D.accs.find(x=>x.id===U.acc.id);if(!a)return;const was=accKind(a)==='card';a.kind=e.dataset.k;
+    if(a.open&&was!==(a.kind==='card')){a.open.amt=-a.open.amt;U.acc.amt=String(Math.abs(+U.acc.amt||0)||'');}   /* 換成／換掉信用卡：期初的正負跟著換（輸入的數字不變） */
+    persist();renderSheet();render();},
+  accOpenSave(){const a=D.accs.find(x=>x.id===U.acc.id);if(!a)return;const v=numIn(U.acc.amt);if(isNaN(v)){haptic('warn');const i=$('#sheet [data-in="acc.amt"]');if(i)i.focus();return;}
+    const date=U.acc.date&&U.acc.date<=today()?U.acc.date:today();
+    /* 今天：只算之後才記的；過去的日期：那天的紀錄都算在期初裡 */
+    a.open={amt:accKind(a)==='card'?-v:v,date,at:date===today()?Date.now():new Date(date+'T23:59:59.999').getTime()};
+    haptic('confirm');persist();renderSheet();render();toast('期初餘額已設定',esc(a.name),`目前${balText(a)}`);},
+  accOpenClr(){const a=D.accs.find(x=>x.id===U.acc.id);if(!a||!confirm(`不再追蹤「${a.name}」的餘額？紀錄不會刪除，之後可以再設定。`))return;delete a.open;U.acc.amt='';persist();renderSheet();render();},
+  accFix(){const a=D.accs.find(x=>x.id===U.acc.id);if(!a||!a.open)return;let v=numIn(U.acc.fix);if(isNaN(v)){haptic('warn');return;}
+    if(accKind(a)==='card')v=-v;const diff=Math.round((v-accBal(a))*100)/100;
+    if(!diff){U.acc.fix='';renderSheet();toast('不用校正','餘額已經對了','');return;}
+    D.txs.push({id:uid(),type:'adj',amt:diff,src:a.id,cat:'校正',name:'餘額校正',date:today(),t:hm(new Date()),ca:today(),cts:Date.now()});
+    U.acc.fix='';haptic('confirm');persist();renderSheet();render();toast('已校正',esc(a.name),`補了一筆 ${diff<0?'−':'+'}$${fmt(Math.abs(diff))} 的校正，不算收支`);},
+  unmerge(){const t=D.txs.find(x=>x.id===U.editId);if(!t||!t.merged||!confirm('復原成兩筆？會變回銀行轉出、轉入各一筆。'))return;unmerge(t);persist();closeSheet();render();toast('已復原','變回兩筆紀錄','');},
+  walletToggle(e){const on=e.dataset.on!=='1';
+    if(on&&!confirm('打開後，這個 App 的通知也會記帳，可能和銀行通知重複。確定要打開嗎？'))return;
+    nat('setSourceEnabled',e.dataset.k,on);render();},
+  walletNoteOk(){D.walletNote=1;persist();render();},
+  walletRestore(e){let src=[];try{src=JSON.parse(nat('getSources')||'[]');}catch(er){}
+    const list=src.filter(x=>x.wallet&&x.prevEnabled===true&&!x.enabled);if(!list.length)return;
+    if(!confirm(`恢復 ${list.length} 個支付工具的自動記帳？可能和銀行通知重複。`))return;
+    list.forEach(x=>nat('setSourceEnabled',x.pkg,true));D.walletNote=1;persist();render();},
+  adjDel(e){const t=D.txs.find(x=>x.id===e.dataset.id);if(!t||!confirm('刪除這筆餘額校正？'))return;D.txs=D.txs.filter(x=>x.id!==t.id);persist();renderSheet();render();},
   dCat(e){U.draft.cat=e.dataset.k;renderSheet();},
   dSrc(e){U.draft.src=e.dataset.k;renderSheet();},
   key(e){const k=e.dataset.k;let a=U.draft.amt;
@@ -866,11 +1126,12 @@ const ACT={
   bud(e){D.budget=Math.max(1000,D.budget+ +e.dataset.k);persist();render();},
   budAuto(){D.catBud=scaleBud(D.budget);D.catBudSet=true;persist();render();},
   addAcc(){const n=U.newAcc.trim();if(!n)return;D.accs.push({id:uid(),name:n,g:n[0],sub:/卡/.test(n)?'信用卡':'自訂',on:true});U.newAcc='';persist();render();},
-  delAcc(e){const a=D.accs.find(x=>x.id===e.dataset.id);if(!a||!confirm(`刪除「${a.name}」？`))return;D.accs=D.accs.filter(x=>x.id!==a.id);if(!D.accs.some(x=>x.on)&&D.accs[0])D.accs[0].on=true;persist();render();},
+  delAcc(e){const a=D.accs.find(x=>x.id===e.dataset.id);if(!a||accTxs(a).length||!confirm(`刪除「${a.name}」？`))return;D.accs=D.accs.filter(x=>x.id!==a.id);if(!D.accs.some(x=>x.on)&&D.accs[0])D.accs[0].on=true;persist();render();},
   hapticToggle(){D.haptic=D.haptic===false;persist();render();if(D.haptic)haptic('tap');},
   reOnboard(){U.step=0;D.onboarded=false;persist();render();},
   export(){download(`記帳備份-${today()}.json`,JSON.stringify(D,null,1),'application/json');},
-  exportCsv(){const rows=[['日期','時間','類型','分類','名稱','金額','付款方式','固定']].concat(sortTx(D.txs).reverse().map(t=>[t.date,t.fixed?'':t.t,t.type==='in'?'收入':'支出',t.cat,t.name,t.amt,accOf(t.src).name,t.fixed?'是':'']));
+  exportCsv(){const TY={in:'收入',out:'支出',tr:'轉帳',adj:'餘額校正'};   /* 轉帳：付款方式欄寫「轉出 → 轉入」；校正：金額有正負 */
+    const rows=[['日期','時間','類型','分類','名稱','金額','付款方式','固定']].concat(sortTx(D.txs).reverse().map(t=>[t.date,t.fixed?'':t.t,TY[t.type]||'支出',t.type==='tr'||t.type==='adj'?'':t.cat,t.name,t.amt,t.type==='tr'?accOf(t.from).name+' → '+accOf(t.to).name:accOf(t.src).name,t.fixed?'是':'']));
     download(`記帳明細-${today()}.csv`,'﻿'+rows.map(r=>r.map(v=>{v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}).join(',')).join('\r\n'),'text/csv;charset=utf-8');},
   import(){$('#importFile').click();},
   wipe(){if(!confirm('確定清除所有記帳資料？這個動作無法復原，建議先匯出備份。'))return;if(!confirm('真的要清除嗎？'))return;localStorage.removeItem(KEY);load();gameInit();U.step=0;U.sub=null;U.tab='home';render();},
@@ -895,7 +1156,7 @@ function haptic(kind){
   }catch(e){}
 }
 /* 按下的那一刻就振動（不等重繪）。儲存在 saveTx 依結果振 confirm／warn，所以這裡跳過，避免振兩次 */
-const HAPTIC_SKIP=new Set(['save','talk','toastTap','buyOk','hapticToggle']);   /* hapticToggle：關閉的那一下不振，只在開啟時振 */
+const HAPTIC_SKIP=new Set(['save','talk','toastTap','buyOk','hapticToggle','accOpenSave','accFix']);   /* hapticToggle：關閉的那一下不振，只在開啟時振 */
 const HAPTIC_WARN=new Set(['dDel','delAcc','delFixed','wipe']);
 document.addEventListener('pointerdown',ev=>{
   try{
@@ -919,6 +1180,9 @@ document.addEventListener('input',ev=>{
   else if(k==='newAcc'){U.newAcc=v;}
   else if(k==='d.note'){U.draft.note=v;}
   else if(k==='d.date'){U.draft.date=v;}
+  else if(k.startsWith('acc.')&&U.acc){U.acc[k.slice(4)]=v;}
+  else if(k==='accBank'||k==='accL4'){const a=D.accs.find(x=>x.id===el.dataset.id);if(a){if(k==='accL4'){v=v.replace(/\D/g,'').slice(0,4);el.value=v;}
+    const f=k==='accBank'?'bank':'last4';if(v.trim())a[f]=v.trim();else delete a[f];persist();}}
   else if(k==='carrier'){let s=v.toUpperCase().replace(/[^0-9A-Z.+\-\/]/g,'');if(s&&s[0]!=='/')s='/'+s;s=s?'/'+s.slice(1).replace(/\//g,''):'';s=s.slice(0,8);el.value=s;D.carrier=s==='/'?'':s;persist();
     if(carrierOk(D.carrier)||D.carrier.length===8){render();const i=$('#carrierIn');if(i)i.blur();}else{const h=$('#carrierHint');if(h)h.textContent='只存在這支手機裡。';}}
 });
@@ -1112,15 +1376,15 @@ function itemIco(k,sz){const o=ITEMS[k];if(!o)return '';
   const g=`<span class="glyph" style="width:${sz}px;height:${sz}px;font-size:${Math.round(sz*.42)}px;background:${bg};color:#fff${o.img?';display:none':''}">${o.g}</span>`;
   return o.img?`<img src="img/items/${o.img}.webp" alt="" draggable="false" style="width:${sz}px;height:${sz}px;object-fit:contain;flex:none" onerror="this.style.display='none';this.nextElementSibling.style.display=''">${g}`:g;}
 const ACH=[
-  {id:'first',n:'第一筆',d:'記下第一筆帳',coins:50,ok:()=>D.txs.some(t=>!t.fixed)},
-  {id:'auto1',n:'自動駕駛',d:'第一次自動記帳',coins:100,ok:()=>D.txs.some(t=>t.auto)},
+  {id:'first',n:'第一筆',d:'記下第一筆帳',coins:50,ok:()=>D.txs.some(t=>isRec(t)&&!t.fixed)},
+  {id:'auto1',n:'自動駕駛',d:'第一次自動記帳',coins:100,ok:()=>D.txs.some(t=>t.auto&&isRec(t))},
   {id:'fixed1',n:'未雨綢繆',d:'設定第一個固定收支',coins:50,ok:()=>D.fixed.length>0},
   {id:'streak3',n:'三天不間斷',d:'連續記帳 3 天',coins:100,ok:()=>streak()>=3},
   {id:'streak7',n:'一週達人',d:'連續記帳 7 天',coins:200,egg:'common',ok:()=>streak()>=7},
   {id:'streak30',n:'記帳之神',d:'連續記帳 30 天',coins:800,egg:'rare',ok:()=>streak()>=30},
-  {id:'n50',n:'五十筆',d:'累積記滿 50 筆',coins:200,ok:()=>D.txs.filter(t=>!t.fixed).length>=50},
-  {id:'n100',n:'百筆紀錄',d:'累積記滿 100 筆',coins:300,egg:'common',ok:()=>D.txs.filter(t=>!t.fixed).length>=100},
-  {id:'n500',n:'帳本大師',d:'累積記滿 500 筆',coins:1000,egg:'legend',ok:()=>D.txs.filter(t=>!t.fixed).length>=500},
+  {id:'n50',n:'五十筆',d:'累積記滿 50 筆',coins:200,ok:()=>D.txs.filter(t=>isRec(t)&&!t.fixed).length>=50},
+  {id:'n100',n:'百筆紀錄',d:'累積記滿 100 筆',coins:300,egg:'common',ok:()=>D.txs.filter(t=>isRec(t)&&!t.fixed).length>=100},
+  {id:'n500',n:'帳本大師',d:'累積記滿 500 筆',coins:1000,egg:'legend',ok:()=>D.txs.filter(t=>isRec(t)&&!t.fixed).length>=500},
   {id:'allcat',n:'分類大全',d:'8 種支出分類都用過',coins:150,ok:()=>OUT.every(c=>D.txs.some(t=>t.type==='out'&&t.cat===c.k))},
   {id:'saver',n:'荷包守門員',d:'整個月沒超支（每月可再拿）',coins:300,egg:'rare',repeat:true,ok:()=>lastMonthSaved()},
   {id:'evo1',n:'第一次進化',d:'讓夥伴進化一次',coins:200,ok:()=>D.mons.some(m=>m.st>=2)},
@@ -1131,8 +1395,8 @@ const ACH=[
 ];
 function lastMonthSaved(){
   const lm=addMonth(curYM(),-1);if(lm<ymOf(D.created||today()))return false;
-  const out=monthTx(lm).filter(t=>t.type==='out').reduce((a,t)=>a+t.amt,0);
-  return out>0&&out<=D.budget;
+  const b=budOf(lm);   /* 和首頁一致：可花的部分沒超支（固定支出照實際入帳算） */
+  return b.spent+b.res>0&&b.remain>=0;
 }
 
 /* ---- 資料初始化／舊資料轉換 ---- */
@@ -1427,11 +1691,19 @@ function vDex(){
   </div></div>`;
 }
 /* ---- 成就 ---- */
+/* 成就獎牌圖：img/ach/<id>.webp（96px）。沒達成：一般成就用灰階原圖＋小鎖頭（看得到目標）；每月可再拿的成就用統一的鎖頭獎牌。
+   讀不到圖時退回原本的 ✓／？ 圓點 */
+const ACH_LOCK=`<span class="achLock" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5 7V5.2a3 3 0 0 1 6 0V7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>`;
+function achIco(a,got){
+  const glyph=`<span class="glyph" style="width:44px;height:44px;display:none;background:${got?'#ffd54f':'var(--color-neutral-300)'};color:#5d4037">${got?'✓':'？'}</span>`;
+  const src=`img/ach/${!got&&a.repeat?'locked':a.id}.webp`, gray=!got&&!a.repeat;
+  return `<span class="achIco"><img src="${src}" alt="" draggable="false" class="${gray?'achGray':''}" onerror="this.parentNode.classList.add('noimg');this.style.display='none'">${gray?ACH_LOCK:''}${glyph}</span>`;
+}
 function vAch(){
   return `<div class="scroll"><div class="page" style="gap:10px">
   <span class="c back" data-act="back">‹ 返回</span><span class="h1">成就</span>
   ${ACH.map(a=>{const key=a.repeat?Object.keys(D.ach).filter(k=>k.startsWith(a.id+':')).length:D.ach[a.id];
-    return `<div class="item" style="opacity:${key?1:.6}"><span class="glyph" style="background:${key?'#ffd54f':'var(--color-neutral-300)'};color:#5d4037">${key?'✓':'？'}</span><div class="col" style="flex:1"><span style="font-size:15px">${a.n}${a.repeat&&key?` ×${key}`:''}</span><span class="muted" style="font-size:12px">${a.d}</span></div><span style="font-size:12px;text-align:right">${coinIco(a.coins)}${a.egg?`<br><span class="muted">＋${EGG[a.egg].n}</span>`:''}</span></div>`;}).join('')}
+    return `<div class="item">${achIco(a,!!key)}<div class="col" style="flex:1;${key?'':'opacity:.7'}"><span style="font-size:15px">${a.n}${a.repeat&&key?` ×${key}`:''}</span><span class="muted" style="font-size:12px">${a.d}</span></div><span style="font-size:12px;text-align:right">${coinIco(a.coins)}${a.egg?`<br><span class="muted">＋${EGG[a.egg].n}</span>`:''}</span></div>`;}).join('')}
   </div></div>`;
 }
 

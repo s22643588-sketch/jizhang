@@ -175,14 +175,14 @@ public class PayListener extends NotificationListenerService {
         String what = r.merchant.isEmpty() ? label : r.merchant;
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle((AutoStore.isFlagged(nid) ? "待確認 · " : "")
-                        + ("in".equals(r.type) ? "自動記帳 +$" : "自動記帳 −$") + amt)
+                .setContentTitle((AutoStore.isFlagged(nid) ? "待確認 · " : "") + title(r) + amt)
                 .setContentText(AutoStore.isFlagged(nid)
                         ? what + " · 可能和另一筆重複，請到明細確認"
+                        : "transfer".equals(r.type) ? what + " · 點一下到 App 查看"
                         : what + " · 下面按一下就能分類")
                 .setContentIntent(pi)
                 .setAutoCancel(true);
-        if (!"in".equals(r.type)) {
+        if ("out".equals(r.type)) {   // 收入、轉帳不需要分類按鈕
             Icon ic = Icon.createWithResource(this, R.drawable.ic_stat);
             int k = 0;
             for (String cat : QUICK) {
@@ -200,6 +200,15 @@ public class PayListener extends NotificationListenerService {
             b.addAction(new Notification.Action.Builder(ic, "其他分類…", op).build());
         }
         nm.notify(notifId, b.build());
+    }
+
+    /** 通知標題（金額前面那段）。 */
+    static String title(Parser.Result r) {
+        if ("transfer".equals(r.type)) {
+            if ("cardpay".equals(r.kind)) return "out".equals(r.dir) ? "自動記帳 · 繳卡費 $" : "自動記帳 · 卡費已入帳 $";
+            return "out".equals(r.dir) ? "自動記帳 · 轉出 $" : "自動記帳 · 轉入 $";
+        }
+        return "in".equals(r.type) ? "自動記帳 +$" : "自動記帳 −$";
     }
 
     static void ensureChannel(NotificationManager nm) {
